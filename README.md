@@ -50,19 +50,19 @@ Browse recent loot and awards by player, or search by item or player.
 ![Loot history showing recent awards and the player list](screenshots/loot-history.png)
 
 ### Recorded roll details
-Expand a player and item, then hover over an award to see the saved rolls and highlighted recipient.
+Expand a player and item, then hover over an award to see the saved roll order, roll values, and +1 counts, with the recipient highlighted. Trash icons let you remove a player, item, or individual award after confirmation.
 
-![Expanded award history with a tooltip showing the recorded rolls](screenshots/loot-history-details.png)
+![Expanded loot history with delete controls and a tooltip showing recorded rolls and plus-one counts](screenshots/loot-history-details.png)
 
 ### Player standings
-View and adjust each player's +1 count, remove an individual record, or clear the list.
+View class-colored player names and adjust each +1 count with **+**, **-**, or **RESET**. Delete an individual standing or clear the list without removing loot history.
 
-![Player standings showing class-colored names, plus-one counts, and adjustment buttons](screenshots/ms-os-plus-one.png)
+![Player standings with class-colored names, plus-one adjustment buttons, and delete controls](screenshots/ms-os-plus-one.png)
 
 ### Settings window
-Configure loot distribution, roll timing, MS>OS+1, the master looter, loot threshold, display options, and recent history. The screenshot shows an earlier settings layout.
+Configure loot distribution and confirmation, roll timing and MS>OS+1, the group master looter and loot threshold, automatic window behavior, the Minibar, and recent loot listings.
 
-![Settings window showing loot distribution, roll, threshold, and display options](screenshots/settings.png)
+![Current settings window showing loot distribution, master looter, threshold, and display options](screenshots/settings.png)
 
 ## Installation
 1. Extract the `EZMasterLoot` folder into your Forever client's `Interface/AddOns/` directory.
@@ -137,4 +137,4 @@ Trash icon adapted from [Feather Icons](https://feathericons.com/) by Cole Bemis
 Megaphone icon adapted from [Lucide](https://lucide.dev/) ([ISC license](media/LUCIDE-LICENSE.txt)). Discord fallback icon adapted from [Simple Icons](https://simpleicons.org/) ([CC0 1.0](https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md)); Discord is a trademark of Discord Inc.
 
 ## Developer testing
-Run `lua tests\ui_test.lua` from the addon directory with Lua 5.1. Use an actual Lua 5.1 runtime to catch compiler limits such as the 60-upvalue limit. The tests mock the WoW UI and do not replace in-game testing.
+Run `lua tests\run.lua` from the addon directory with Lua 5.1, or run an individual suite such as `lua tests\minibar_test.lua`. The feature suites use isolated WoW mocks in `tests\support`. Use an actual Lua 5.1 runtime to catch compiler limits such as the 60-upvalue limit. The tests do not replace in-game testing.

@@ -1,3 +1,5 @@
+setfenv(1, assert(loadfile("tests\\support\\environment.lua"))())
+
 local events, inCombat
 local function region()
     return {SetAlpha = function(self, alpha) self.alpha = alpha end}
