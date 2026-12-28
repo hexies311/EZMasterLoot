@@ -1,4 +1,4 @@
-# ForeverLoot - Bug Fixes
+# EZMasterLoot - Bug Fixes
 
 ## Issue: Cannot Assign Loot to Players
 
@@ -22,7 +22,7 @@
 
 1. **Enable debug output:**
    ```
-   /fl debug
+   /ezml debug
    ```
    This will show:
    - Whether you're in a group
@@ -31,23 +31,27 @@
    - All candidate names and their indices
 
 2. **Check requirements:**
-   - You must be the **raid leader** or **raid officer** to distribute loot
+   - You must be the **designated master looter** to distribute loot
    - The recipient must be in the **same group/raid**
    - You must have opened a corpse with loot
    - The loot must still be available (not already distributed)
 
 3. **Test in safe mode:**
    ```
-   /fl test
+   /ezml test
    ```
    This loads simulated loot. Try awarding to test UI without affecting real loot.
 
-4. **Check the error messages:**
+4. **Diagnose loot detection:**
+   - Open a loot window, then use `/ezml lootdebug` to show the loot method and recent loot events.
+   - This command is read-only and does not award items.
+
+5. **Check the error messages:**
    When you try to award loot and it fails, the error message now clearly states:
    - If the recipient isn't in the candidate list
    - Which names ARE eligible
    - If the API isn't available
-   - If you're not raid leader
+   - If you're not the designated master looter
 
 ### What Changed in the Code:
 
@@ -60,12 +64,12 @@
 - Explicit error checking for each operation
 - Detailed error messages for each failure mode
 - Lists eligible candidates for debugging
-- `/fl debug` command for troubleshooting
+- `/ezml debug` command for troubleshooting
 
 ## Next Steps:
 
 1. Reload the addon or restart WoW
 2. Open a corpse with loot in your raid group
 3. Try to award loot to a player
-4. If it fails, run `/fl debug` and share the output
+4. If it fails, run `/ezml debug` and share the output
 5. The error message in chat will now tell you exactly what went wrong
