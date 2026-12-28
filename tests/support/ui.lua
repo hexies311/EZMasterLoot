@@ -86,6 +86,7 @@ function methods:GetStringWidth()
     return #text * 5
 end
 function methods:RegisterForClicks(...) self.clicks = {...} end
+function methods:SetParent(parent) self.parent = parent end
 function methods:SetPoint(...) self.point = {...} end
 function methods:ClearAllPoints() self.point = nil end
 function methods:SetSize(width, height) self.width, self.height = width, height end

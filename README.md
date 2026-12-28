@@ -19,11 +19,11 @@ A Master Loot helper for World of Warcraft: Forever (Interface 16001). This is a
 ## Choose a workflow
 
 - **Main window:** Manage loot and rolls, awards, player standings, history, loot rules, and settings in one place.
-- **Blizzard loot window + Minibar:** Use the added **MS** and **OS** actions in Blizzard's master-loot menu to start rolls, watch the timer and leader on the Minibar, and use Blizzard's **Assign Loot** to award items. The Minibar can also announce your saved loot rules or Discord link. This keeps the large window out of the way for routine rolls and assignments.
+- **Blizzard loot window + Minibar:** Use the added **MS** and **OS** actions in Blizzard's master-loot menu to start rolls, watch the timer and leader on the Minibar, and use Blizzard's **Assign Loot** to award items or **BANK** and **DE** for configured recipients. The Minibar can also announce your saved loot rules or Discord link. This keeps the large window out of the way for routine rolls and assignments.
 
 For the compact workflow, enable **Minibar** in Settings and turn off both **Automatically open when looting** and **Automatically open when rolling**. Then choose an item in Blizzard's loot window, start an **MS** or **OS** roll from its master-loot menu, and watch the Minibar for the leader and result before assigning the item. Rolls are tracked and eligible assignments update history and standings even while the main window is closed.
 
-The Minibar is a quick reference, not a replacement for every control. Open the main window to configure settings or announcements, manage standings and history, or use detailed roll controls. The menu's **BANK** and **DE** actions also open the main window for awards.
+The Minibar is a quick reference, not a replacement for every control. Open the main window to configure settings or announcements, manage standings and history, or use detailed roll controls. Menu **BANK** and **DE** awards show a separate confirmation when enabled, without opening the main window.
 
 ## Feature showcase
 
@@ -48,7 +48,7 @@ The master-looter menu adds color-coded **MS** and **OS** roll actions, plus **B
 
 ![Blizzard master-looter menu with MS, OS, BANK, and DE actions](screenshots/blizzard-loot-menu.png)
 
-**Automatically open when rolling** controls whether menu MS and OS rolls open EZMasterLoot; BANK and DE still open it for awards. To keep the window closed when starting a menu roll, also turn off **Automatically open when looting**. Rolls continue tracking while the window is closed.
+**Automatically open when rolling** controls whether menu MS and OS rolls open the main window. Menu BANK and DE do not open it; their confirmation remains available independently when enabled. To keep the window closed when looting or starting a menu roll, also turn off **Automatically open when looting**. Rolls continue tracking while the window is closed.
 
 Choose **Assign Loot** to select a recipient in Blizzard's panel, which opens beside the loot window and switches sides when needed. Confirmed assignments are recorded in history, and eligible tracked MS awards update +1 standings. The panel uses the EllesmereUI theme when its EZMasterLoot skin is enabled.
 

@@ -1847,6 +1847,10 @@ local function RequestAward(slot, target, action)
         dialog.confirm:SetPoint("RIGHT", dialog.cancel, "LEFT", -4, 0)
     end
     local dialog = mainFrame.awardConfirmation
+    local parent = mainFrame:IsShown() and mainFrame or UIParent
+    dialog:SetParent(parent)
+    dialog:ClearAllPoints()
+    dialog:SetPoint("CENTER", parent, "CENTER")
     local slotData
     for _, data in ipairs(lootSlots) do
         if data.slot == slot then slotData = data; break end
@@ -1947,7 +1951,7 @@ local function AddNativeLootMenu(owner, root)
                 return
             end
             activeTab = "loot"
-            if actionIndex > 2 or EZMasterLootDB.showOnMenuRoll then mainFrame:Show() end
+            if actionIndex <= 2 and EZMasterLootDB.showOnMenuRoll then mainFrame:Show() end
             TrackItem(selection.slot)
             EML.Refresh()
             RunItemAction(selection.slot, actionIndex, function()

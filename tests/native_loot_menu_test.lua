@@ -94,52 +94,79 @@ do
     root = buildMenu(owner)
     root.buttons.BANK()
     local dialog = window.awardConfirmation
-    assert(window.shown and dialog and dialog.shown and liveAwards == oldAwards,
-        "BANK did not open the window and request award confirmation")
+    assert(not window.shown and dialog and isVisible(dialog) and dialog.parent == UIParent
+        and liveAwards == oldAwards, "BANK did not request visible confirmation without opening the window")
     dialog.cancel.scripts.OnClick()
+    assert(not window.shown and not dialog.shown and liveAwards == oldAwards,
+        "canceling a hidden-window BANK confirmation awarded loot or opened the window")
     root.buttons.BANK()
     dialog.confirm.scripts.OnClick()
-    assert(liveAwards == oldAwards + 1 and EZMasterLootDB.history[1].method == "Bank",
+    assert(not window.shown and liveAwards == oldAwards + 1 and EZMasterLootDB.history[1].method == "Bank",
         "default menu BANK did not use the normal award and history flow")
-    window:Hide()
     root.buttons.DE()
-    assert(window.shown and dialog.shown and liveAwards == oldAwards + 1,
-        "DE did not open the window and request award confirmation")
+    assert(not window.shown and isVisible(dialog) and dialog.parent == UIParent and liveAwards == oldAwards + 1,
+        "DE did not request visible confirmation without opening the window")
     dialog.confirm.scripts.OnClick()
-    assert(liveAwards == oldAwards + 2 and #EZMasterLootDB.history == 2
+    assert(not window.shown and liveAwards == oldAwards + 2 and #EZMasterLootDB.history == 2
         and EZMasterLootDB.history[1].method == "Disenchant",
         "default menu DE did not use the normal award and history flow")
+
+    window:Show()
+    root.buttons.BANK()
+    assert(window.shown and isVisible(dialog) and dialog.parent == window,
+        "an already open window did not retain its normal award confirmation")
+    dialog.cancel.scripts.OnClick()
+    window:Hide()
+    EZMasterLootDB.confirmAwards = false
+    root.buttons.BANK()
+    root.buttons.DE()
+    assert(not window.shown and not dialog.shown and liveAwards == oldAwards + 4
+        and #EZMasterLootDB.history == 4 and EZMasterLootDB.history[1].method == "Disenchant"
+        and EZMasterLootDB.history[2].method == "Bank",
+        "one-click BANK and DE did not award and record loot without opening the window")
+    EZMasterLootDB.confirmAwards = true
+    local awardsAfterDirect = liveAwards
     settings.showOnMenuRollButton.scripts.OnClick()
     root = buildMenu(owner)
+    root.buttons.DE()
+    assert(not window.shown and isVisible(dialog) and dialog.parent == UIParent,
+        "enabling automatic roll opening also opened the window for DE")
+    dialog.cancel.scripts.OnClick()
     root.buttons.BANK()
+    assert(not window.shown and isVisible(dialog) and dialog.parent == UIParent,
+        "enabling automatic roll opening also opened the window for BANK")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CHANGED", 1)
     dialog.confirm.scripts.OnClick()
-    assert(liveAwards == oldAwards + 2, "changed loot bypassed native menu award confirmation")
+    assert(liveAwards == awardsAfterDirect, "changed loot bypassed native menu award confirmation")
     root = buildMenu(owner)
     local changed = root.buttons.BANK
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CHANGED", 1)
     changed()
-    assert(not dialog.shown and liveAwards == oldAwards + 2, "changed loot did not invalidate the menu")
+    assert(not dialog.shown and liveAwards == awardsAfterDirect, "changed loot did not invalidate the menu")
     root = buildMenu(owner)
     local stale = root.buttons.BANK
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
     stale()
-    assert(not dialog.shown and liveAwards == oldAwards + 2, "stale menu action awarded changed loot")
+    assert(not dialog.shown and liveAwards == awardsAfterDirect, "stale menu action awarded changed loot")
     root = buildMenu(owner)
     LootFrame.selectedSlot = 2
     root.buttons.BANK()
-    assert(not dialog.shown and liveAwards == oldAwards + 2, "menu action used a different selected slot")
+    assert(not dialog.shown and liveAwards == awardsAfterDirect, "menu action used a different selected slot")
     LootFrame.selectedSlot = 1
     root = buildMenu(owner)
     liveItemLink = "|cffa335ee|Hitem:2:0:0:0|h[Other Item]|h|r"
     root.buttons.BANK()
-    assert(not dialog.shown and liveAwards == oldAwards + 2, "menu action used a replaced item")
+    assert(not dialog.shown and liveAwards == awardsAfterDirect, "menu action used a replaced item")
     liveItemLink = LootFrame.selectedItemLink
     root = buildMenu(owner)
+    root.buttons.DE()
+    assert(isVisible(dialog), "DE confirmation was not visible before loot closed")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    dialog.confirm.scripts.OnClick()
+    assert(not dialog.shown and liveAwards == awardsAfterDirect, "loot closing did not dismiss DE confirmation")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
     root.buttons.BANK()
-    assert(not dialog.shown and liveAwards == oldAwards + 2, "menu action survived a new loot session")
+    assert(not dialog.shown and liveAwards == awardsAfterDirect, "menu action survived a new loot session")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     C_PartyInfo, LootFrame, liveItemLink, liveAwards, clock = oldParty, oldLootFrame, oldLink, oldAwards, oldClock
     EZMasterLootDB.bankCharacter, EZMasterLootDB.disenchanterCharacter = oldBank, oldDE
