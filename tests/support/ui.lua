@@ -71,9 +71,15 @@ function methods:SetFromAlpha(alpha) self.fromAlpha = alpha end
 function methods:SetToAlpha(alpha) self.toAlpha = alpha end
 function methods:SetDuration(duration) self.duration = duration end
 function methods:SetOrder(order) self.order = order end
+function methods:SetSmoothing(smoothing) self.smoothing = smoothing end
 function methods:Play()
     self.playing = true
     self.playCount = (self.playCount or 0) + 1
+    -- Close fades finish at once unless a test holds them to inspect the fading state.
+    if self.ezMasterLootCloseFade and not holdCloseFades then
+        self.playing = false
+        self.scripts.OnFinished(self)
+    end
 end
 function methods:Stop() self.playing = false end
 function methods:SetText(text)
@@ -210,7 +216,16 @@ end
 function MasterLooterFrame_GiveMasterLoot(...)
     if nativeGiveBody then nativeGiveBody(...) end
 end
-function hooksecurefunc(name, callback)
+function hooksecurefunc(name, callback, methodCallback)
+    if type(name) == "table" then
+        local target, method = name, callback
+        local original = target[method]
+        target[method] = function(...)
+            original(...)
+            methodCallback(...)
+        end
+        return
+    end
     local original = _G[name]
     nativeHookCounts[name] = (nativeHookCounts[name] or 0) + 1
     _G[name] = function(...)

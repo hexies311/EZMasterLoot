@@ -910,6 +910,71 @@ end
 
 EML.activeRollResults = {}
 
+function EML.CreateFade(region, fromAlpha, toAlpha, duration)
+    local group = region:CreateAnimationGroup()
+    local alpha = group:CreateAnimation("Alpha")
+    alpha:SetFromAlpha(fromAlpha)
+    alpha:SetToAlpha(toAlpha)
+    alpha:SetDuration(duration)
+    alpha:SetSmoothing("OUT")
+    return group
+end
+
+-- Call after the frame's OnShow/OnHide scripts are set, or SetScript will drop these hooks.
+function EML.AddWindowFades(frame)
+    frame.fadeIn = EML.CreateFade(frame, 0, 1, 0.15)
+    frame.fadeOut = EML.CreateFade(frame, 1, 0, 0.12)
+    frame.fadeOut.ezMasterLootCloseFade = true
+    local function cancelClose()
+        frame.closing = nil
+        frame.fadeOut:Stop()
+    end
+    frame.fadeOut:SetScript("OnFinished", function()
+        cancelClose()
+        frame:Hide()
+    end)
+    frame:HookScript("OnShow", function() frame.fadeIn:Play() end)
+    frame:HookScript("OnHide", function()
+        cancelClose()
+        frame.fadeIn:Stop()
+    end)
+    -- Showing a window that is still fading out does not fire OnShow.
+    hooksecurefunc(frame, "Show", cancelClose)
+end
+
+function EML.FadeOut(frame)
+    if not frame.fadeOut or not frame:IsShown() then
+        frame:Hide()
+    elseif not frame.closing then
+        if frame.awardConfirmation then frame.awardConfirmation:Hide() end
+        frame.closing = true
+        frame.fadeIn:Stop()
+        frame.fadeOut:Play()
+    end
+end
+
+function EML.AddPressFeedback(button)
+    button.highlightFade = EML.CreateFade(button.highlight, 0, 1, 0.12)
+    local function release() button.text:SetPoint("CENTER") end
+    button:HookScript("OnMouseDown", function(self)
+        if self:IsEnabled() then self.text:SetPoint("CENTER", 0, -1) end
+    end)
+    button:HookScript("OnMouseUp", release)
+    button:HookScript("OnHide", release)
+end
+
+function EML.FadeHighlightOnHover(button)
+    if button.highlightFade then
+        button:HookScript("OnEnter", function() button.highlightFade:Play() end)
+    end
+end
+
+-- Amber until five seconds remain, then blending to red by three.
+function EML.CountdownColor(remaining)
+    local urgency = math.max(0, math.min(1, (5 - remaining) / 2))
+    return 0.86 + 0.09 * urgency, 0.65 - 0.37 * urgency, 0.32 - 0.08 * urgency
+end
+
 function EML.CreateResizeGrip(frame, anchor, tooltip, save, onScale, dragHeight)
     local grip = CreateFrame("Button", nil, anchor or frame)
     frame.resizeGrip = grip
@@ -1117,6 +1182,8 @@ function EML.UpdateActiveRollBar()
         row.leader:SetJustifyH("LEFT")
         row.leader:SetWordWrap(false)
         frame.resultRows = {}
+        EML.AddWindowFades(frame)
+        frame:Hide()
     end
     frame:Show()
     local roll = GetActiveRoll()
@@ -1126,6 +1193,8 @@ function EML.UpdateActiveRollBar()
         frame.row.item:SetText((roll.testMode and "|cff33ff99[TEST]|r " or "")
             .. (roll.kind == "MS" and "|cffffc66dMS|r" or "|cff80caffOS|r") .. "  " .. roll.item)
         frame.row.timer:SetText(math.max(0, math.ceil(roll.deadline - GetTime())) .. "s")
+        frame.row.timer:SetTextColor(EML.CountdownColor(roll.finished and roll.duration
+            or math.ceil(roll.deadline - GetTime())))
         if roll.trackingInterrupted then
             frame.row.leader:SetText("|cffff7777Tracking interrupted - verify rolls|r")
         elseif ties > 1 then
@@ -1358,7 +1427,7 @@ local function CreateCloseButton(frame)
     close.text:SetText("X")
     close:SetScript("OnEnter", function() close.text:SetTextColor(1, 0.78, 0.43) end)
     close:SetScript("OnLeave", function() close.text:SetTextColor(1, 1, 1) end)
-    close:SetScript("OnClick", function() frame:Hide() end)
+    close:SetScript("OnClick", function() EML.FadeOut(frame) end)
     if skinAPI then
         close.text:Hide()
         skinAPI.CloseButton(close)
@@ -1390,6 +1459,8 @@ local function CreateHeaderButton(parent, text, width, height)
     button.indicator:SetHeight(2)
     button.indicator:SetColorTexture(0.86, 0.65, 0.32, 1)
     button.indicator:Hide()
+    EML.AddPressFeedback(button)
+    EML.FadeHighlightOnHover(button)
     return button
 end
 
@@ -1574,6 +1645,7 @@ local function CreateMainWindow()
     end
     
     mainFrame:Hide()
+    EML.AddWindowFades(mainFrame)
 end
 
 local function CreateActionButton(parent)
@@ -1602,6 +1674,7 @@ local function CreateActionButton(parent)
     button:SetPushedTexture(button.pressed)
     button.text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     button.text:SetPoint("CENTER")
+    EML.AddPressFeedback(button)
     return button
 end
 
@@ -1611,6 +1684,7 @@ local function SetActionButtonHandlers(button, tooltip, onClick)
         GameTooltip:SetText(tooltip)
         GameTooltip:Show()
     end)
+    EML.FadeHighlightOnHover(button)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
     button:SetScript("OnClick", function()
         GameTooltip:Hide()
@@ -1845,6 +1919,8 @@ local function RequestAward(slot, target, action)
         dialog.cancel = ReadyCheckButton("Interface\\RaidFrame\\ReadyCheck-NotReady")
         dialog.cancel:SetPoint("RIGHT", -6, 0)
         dialog.confirm:SetPoint("RIGHT", dialog.cancel, "LEFT", -4, 0)
+        EML.AddWindowFades(dialog)
+        dialog:Hide()
     end
     local dialog = mainFrame.awardConfirmation
     local parent = mainFrame:IsShown() and mainFrame or UIParent
@@ -2415,6 +2491,7 @@ local function CreateSettings()
     settingsFrame.durationEdit = duration
     settingsFrame.recentLimitEdit = recentLimit
     settingsFrame:Hide()
+    EML.AddWindowFades(settingsFrame)
 end
 
 function EML.ToggleSettings()
@@ -2431,7 +2508,11 @@ function EML.ToggleSettings()
     settingsFrame.updateActiveRollBarButton()
     settingsFrame.updatePlusButton()
     settingsFrame.updateMasterLooter()
-    if settingsFrame:IsShown() then settingsFrame:Hide() else settingsFrame:Show() end
+    if settingsFrame:IsShown() and not settingsFrame.closing then
+        EML.FadeOut(settingsFrame)
+    else
+        settingsFrame:Show()
+    end
 end
 
 local function ClearRows()
@@ -3025,9 +3106,13 @@ local function ShowHistoryRollTooltip(frame, award, classes)
 end
 
 local function UpdateRollBar(bar, roll, now)
-    local fraction = roll.finished and 0
-        or math.max(0, math.min(1, (roll.deadline - now) / roll.duration))
-    bar:SetWidth(math.max(0.01, 353 * fraction))
+    local remaining = roll.finished and 0 or math.max(0, roll.deadline - now)
+    bar:SetWidth(math.max(0.01, 353 * math.min(1, remaining / roll.duration)))
+    local red, green, blue = EML.CountdownColor(roll.finished and roll.duration or remaining)
+    bar:SetColorTexture(red, green, blue, 1)
+    -- One pulse per second during the last three seconds.
+    bar:SetAlpha(remaining > 0 and remaining <= 3
+        and 0.55 + 0.45 * math.abs(math.cos(remaining * math.pi)) or 1)
 end
 
 local function HistoryItemKey(entry)
@@ -3773,7 +3858,6 @@ function EML.Refresh()
                 bar:SetSize(353, 5)
                 bar.rollSession = activeRoll
                 UpdateRollBar(bar, activeRoll, GetTime())
-                bar:SetColorTexture(0.86, 0.65, 0.32, 1)
                 local leader, ties = rollCopies.Leader(activeRoll)
                 local summary
                 if not leader then
@@ -4197,6 +4281,7 @@ local function CreateMinimapButton()
                     frame.mouseDown = down
                 end)
                 menu:Hide()
+                EML.AddWindowFades(menu)
             end
             local menu = self.menu
             if menu:IsShown() then

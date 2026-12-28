@@ -11,6 +11,7 @@ local tests = {
     "master_looter_detection",
     "minibar",
     "minimap",
+    "motion",
     "native_assign",
     "native_award_tracking",
     "native_loot_menu",
