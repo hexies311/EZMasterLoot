@@ -6,4 +6,5 @@
 ## SavedVariables: EZMasterLootDB
 ## OptionalDeps: EllesmereUI
 
+NativeAssignSkin.lua
 EZMasterLoot.lua

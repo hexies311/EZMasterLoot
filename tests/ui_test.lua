@@ -88,6 +88,8 @@ function methods:ClearAllPoints() self.point = nil end
 function methods:SetSize(width, height) self.width, self.height = width, height end
 function methods:SetWidth(width) self.width = width end
 function methods:SetHeight(height) self.height = height end
+function methods:StartMoving() self.moving = true end
+function methods:StopMovingOrSizing() self.moving = false end
 function methods:SetScrollChild(child) self.scrollChild = child end
 function methods:UpdateScrollChildRect() end
 function methods:GetVerticalScrollRange()
@@ -107,6 +109,7 @@ function methods:HasFocus() return self.focused or false end
 function methods:GetWidth() return self.width end
 function methods:GetHeight() return self.height end
 function methods:SetTexture(texture) self.texture = texture end
+function methods:SetAtlas(atlas) self.atlas = atlas end
 function methods:SetDesaturated(value) self.desaturated = value end
 function methods:SetTextColor(r, g, b, a) self.textColor = {r, g, b, a} end
 function methods:SetClampedToScreen(value) self.clamped = value end
@@ -193,6 +196,24 @@ function UnitExists() return false end
 
 local applySkin
 EllesmereUI = {RegisterSkin = function(_, callback) applySkin = callback end}
+local menuModifiers = {}
+Menu = {ModifyMenu = function(tag, callback) menuModifiers[tag] = callback end}
+local nativeSelectBody, nativeGiveBody
+local nativeHookCounts = {}
+function MasterLooterFrame_SelectLootRecipient(...)
+    if nativeSelectBody then nativeSelectBody(...) end
+end
+function MasterLooterFrame_GiveMasterLoot(...)
+    if nativeGiveBody then nativeGiveBody(...) end
+end
+function hooksecurefunc(name, callback)
+    local original = _G[name]
+    nativeHookCounts[name] = (nativeHookCounts[name] or 0) + 1
+    _G[name] = function(...)
+        original(...)
+        callback(...)
+    end
+end
 ForeverLootDB = {rollSeconds = 31, history = {{recipient = "OldPlayer"}}}
 local autoLootProbe = {value = "1", reads = 0, writes = 0,
     oldGet = GetCVar, oldSet = SetCVar, oldNamespace = C_CVar}
@@ -208,6 +229,7 @@ SetCVar = function(name, value)
 end
 C_CVar = {GetCVar = GetCVar, SetCVar = SetCVar}
 local EML = {}
+assert(loadfile("NativeAssignSkin.lua"))("EZMasterLoot", EML)
 local loadAddon = assert(loadfile("EZMasterLoot.lua"))
 loadAddon("EZMasterLoot", EML)
 
@@ -247,13 +269,14 @@ assert(not window.template, "stock frame trim is still present")
 assert(window.title.point[2] >= 10 and window.title.point[3] <= -10, "title is not inset")
 assert(window.title.point[2] + window.title.width < window.subtitle.point[2], "title overlaps subtitle")
 assert(#window.borders == 4, "window border is incomplete")
-for _, button in ipairs({window.lootTab, window.historyTab, window.plusTab}) do
+for _, button in ipairs({window.lootTab, window.historyTab, window.plusTab, window.rulesTab}) do
     assert(not button.template and button.background.color[4] > 0
         and button.highlight.layer == "HIGHLIGHT" and button.highlight.color[4] > 0,
         "header button is not using the custom theme")
 end
 assert(window.lootTab.text.label == "Loot" and window.historyTab.text.label == "History"
-    and window.plusTab.text.label == "Player Standings" and window.settingsButton.text.label == ""
+    and window.plusTab.text.label == "Player Standings" and window.rulesTab.text.label == "Loot Rules"
+    and window.settingsButton.text.label == ""
     and window.plusTab.text:GetStringWidth() + 16 <= window.plusTab.width,
     "header button labels changed")
 assert(window.settingsButton.icon.texture == "Interface\\Buttons\\UI-OptionsButton"
@@ -279,7 +302,8 @@ assert(not GameTooltip.shown
     and window.settingsButton.icon.vertexColor[3] == window.closeButton.text.textColor[3],
     "settings gear did not restore its normal state")
 assert(window.lootTab.indicator.shown and not window.historyTab.indicator.shown
-    and not window.plusTab.indicator.shown and not window.settingsButton.indicator.shown,
+    and not window.plusTab.indicator.shown and not window.rulesTab.indicator.shown
+    and not window.settingsButton.indicator.shown,
     "initial header button states are incorrect")
 for channel = 1, 4 do
     assert(window.settingsButton.background.color[channel] == window.header.color[channel],
@@ -339,7 +363,8 @@ end
 local function itemButtons(row)
     local buttons = {}
     for _, frame in ipairs(frames) do
-        if frame.kind == "Button" and isVisible(frame) and frame.point and frame.point[2] == row then
+        if frame.kind == "Button" and frame ~= row.deleteButton and isVisible(frame)
+            and frame.point and frame.point[2] == row then
             buttons[#buttons + 1] = frame
         end
     end
@@ -407,6 +432,122 @@ local function countdownBar()
         if frame.kind == "Texture" and frame.layer == "ARTWORK" and isVisible(frame)
             and frame.height == 5 and frame.point and frame.point[2] == 6 then return frame end
     end
+end
+
+do
+    local oldRaid, oldChat, oldInfo, oldPrint = IsInRaid, SendChatMessage, C_ChatInfo, print
+    local raid, restricted, messages, output = false, false, {}, {}
+    IsInRaid = function() return raid end
+    SendChatMessage = function(message, channel) messages[#messages + 1] = {message, channel} end
+    C_ChatInfo = {InChatMessagingLockdown = function() return restricted end}
+    print = function(message) output[#output + 1] = message end
+    local wasShown = window.shown
+    window:Show()
+    window.rulesTab.scripts.OnClick()
+    local rules, discord = window.lootRulesEdit, window.discordLinkEdit
+    local rulesButton, discordButton = window.lootRulesAnnounceButton, window.discordLinkAnnounceButton
+    assert(window.rulesTab.indicator.shown and not window.lootTab.indicator.shown
+        and isVisible(rules) and isVisible(discord) and isVisible(rulesButton) and isVisible(discordButton),
+        "loot rules tab did not show both announcement fields")
+    assert(rulesButton.point[4] > rules.point[4] + rules.width
+        and discordButton.point[4] > discord.point[4] + discord.width,
+        "announcement buttons overlap their fields")
+    rules:SetText("   ")
+    rulesButton.scripts.OnClick()
+    assert(#messages == 0 and output[#output]:find("Enter loot rules", 1, true),
+        "empty loot rules were not rejected")
+    rules:SetText("MS > OS")
+    discord:SetText("https://discord.gg/example")
+    assert(EZMasterLootDB.lootRules == "MS > OS" and EZMasterLootDB.discordLink == "https://discord.gg/example",
+        "loot rules and Discord link did not save independently")
+    rules:SetFocus()
+    EML.Refresh()
+    assert(rules:HasFocus() and rules:GetText() == "MS > OS", "refresh interrupted the rules editor")
+    rulesButton.scripts.OnClick()
+    assert(#messages == 0 and output[#output]:find("Join a raid", 1, true),
+        "rules were sent outside a raid")
+    raid = true
+    rules:SetText(string.rep("x", 256))
+    rulesButton.scripts.OnClick()
+    assert(#messages == 0 and output[#output]:find("255 bytes", 1, true)
+        and #EZMasterLootDB.lootRules == 256, "overlong rules were sent or lost")
+    discord:SetText(string.rep(string.char(195, 169), 128))
+    discordButton.scripts.OnClick()
+    assert(#messages == 0 and output[#output]:find("255 bytes", 1, true),
+        "Discord announcement did not enforce the byte limit")
+    rules:SetText(string.rep("x", 255))
+    rulesButton.scripts.OnClick()
+    discord:SetText(" https://discord.gg/example ")
+    discordButton.scripts.OnClick()
+    assert(#messages == 2 and #messages[1][1] == 255 and messages[1][2] == "RAID"
+        and messages[2][1] == "https://discord.gg/example" and messages[2][2] == "RAID",
+        "announcements did not send exactly one message to raid chat")
+    restricted = true
+    discordButton.scripts.OnClick()
+    assert(#messages == 2 and output[#output]:find("Chat is restricted", 1, true),
+        "restricted chat did not report the failed announcement")
+    restricted = false
+    SendChatMessage = function() error("chat failure") end
+    discordButton.scripts.OnClick()
+    assert(#messages == 2 and output[#output]:find("Could not send chat message", 1, true),
+        "chat send failure was not reported")
+    SendChatMessage = function(message, channel) messages[#messages + 1] = {message, channel} end
+    rules:SetText("line one\nline two")
+    rulesButton.scripts.OnClick()
+    assert(#messages == 2 and output[#output]:find("single line", 1, true),
+        "multiline text was sent as a single chat message")
+    SlashCmdList.EZMASTERLOOT("test")
+    rules:SetText("MS > OS")
+    rulesButton.scripts.OnClick()
+    assert(#messages == 2 and output[#output]:find("no raid message sent", 1, true),
+        "test mode sent a live loot rules announcement")
+    SlashCmdList.EZMASTERLOOT("live")
+    window.lootTab.scripts.OnClick()
+    rulesButton.scripts.OnClick()
+    assert(#messages == 2 and output[#output]:find("Open Loot Rules", 1, true),
+        "a stale announcement button sent a message")
+    local bar = named.EZMasterLootActiveRollBar
+    window:Hide()
+    bar.rulesButton.scripts.OnClick()
+    bar.discordButton.scripts.OnClick()
+    assert(#messages == 4 and messages[3][1] == "MS > OS" and messages[3][2] == "RAID"
+        and messages[4][1] == "https://discord.gg/example" and messages[4][2] == "RAID",
+        "bar shortcuts did not announce the saved fields with the window hidden")
+    EZMasterLootDB.lootRules = string.rep("x", 256)
+    bar.rulesButton.scripts.OnClick()
+    assert(#messages == 4 and output[#output]:find("255 bytes", 1, true),
+        "bar announcement bypassed validation")
+    EZMasterLootDB.lootRules = "MS > OS"
+    restricted = true
+    bar.discordButton.scripts.OnClick()
+    assert(#messages == 4 and output[#output]:find("Chat is restricted", 1, true),
+        "bar announcement bypassed chat lockdown")
+    restricted = false
+    raid = false
+    bar.rulesButton.scripts.OnClick()
+    assert(#messages == 4 and output[#output]:find("Join a raid", 1, true),
+        "bar announcement sent outside a raid")
+    SlashCmdList.EZMASTERLOOT("test")
+    bar.discordButton.scripts.OnClick()
+    assert(#messages == 4 and output[#output]:find("no raid message sent", 1, true),
+        "bar announcement sent a live message in test mode")
+    SlashCmdList.EZMASTERLOOT("live")
+    EZMasterLootDB.showActiveRollBar = false
+    EML.UpdateActiveRollBar()
+    bar.rulesButton.scripts.OnClick()
+    assert(#messages == 4 and output[#output]:find("not visible", 1, true),
+        "a hidden bar shortcut sent a message")
+    EZMasterLootDB.showActiveRollBar = true
+    EML.UpdateActiveRollBar()
+    bar.openButton.scripts.OnClick()
+    assert(window.shown, "bar shortcut did not open the main window")
+    window.rulesTab.scripts.OnClick()
+    assert(window.lootRulesEdit:GetText() == "MS > OS"
+        and window.discordLinkEdit:GetText() == " https://discord.gg/example ",
+        "switching tabs lost saved announcement text")
+    window.lootTab.scripts.OnClick()
+    if not wasShown then window:Hide() end
+    IsInRaid, SendChatMessage, C_ChatInfo, print = oldRaid, oldChat, oldInfo, oldPrint
 end
 
 do
@@ -564,6 +705,284 @@ assert(settings.shown and not settings.autoLootButton and not visibleText("Auto 
     "addon still exposes or changes WoW Auto Loot")
 GetCVar, SetCVar, C_CVar = autoLootProbe.oldGet, autoLootProbe.oldSet, autoLootProbe.oldNamespace
 do
+    local bar, oldClock = named.EZMasterLootActiveRollBar, clock
+    local oldName, oldClass, oldRaid, oldCount, oldColors = UnitName, UnitClass, IsInRaid, GetNumSubgroupMembers, RAID_CLASS_COLORS
+    UnitName = function(unit) if unit == "player" then return "TestPlayerA" end end
+    UnitClass = function(unit) if unit == "player" then return "Mage", "MAGE" end end
+    IsInRaid = function() return false end
+    GetNumSubgroupMembers = function() return 0 end
+    RAID_CLASS_COLORS = {MAGE = {r = 0.2, g = 0.7, b = 1}}
+    assert(bar and bar.shown and bar.title.label == "EZMasterLoot"
+        and not bar.row.shown and bar.clamped and bar.parent == UIParent,
+        "enabled active-roll bar did not show its movable empty header")
+    assert(bar.width <= 260 and bar.height <= 25
+        and bar.header.background.color[4] > 0 and bar.header.background.color[4] < 1
+        and bar.row.background.color[4] > 0 and bar.row.background.color[4] < 1
+        and bar.rulesButton.width == 20 and bar.discordButton.width == 20 and bar.openButton.width == 20
+        and bar.rulesButton.icon.texture:find("megaphone.tga", 1, true)
+        and bar.discordButton.icon.texture:find("discord.tga", 1, true),
+        "active-roll bar is not slim and translucent")
+    bar.header.scripts.OnDragStart()
+    assert(bar.moving, "active-roll header did not start moving")
+    bar:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 234, 765)
+    bar.header.scripts.OnDragStop()
+    assert(not bar.moving and EZMasterLootDB.activeRollBarPosition.x == 234
+        and EZMasterLootDB.activeRollBarPosition.y == 765,
+        "active-roll bar did not save its dragged position")
+    assert(bar.resizeGrip.parent == bar.header and bar.openButton.point[4] <= -22,
+        "Minibar resize grip overlaps the header shortcuts")
+    bar.resizeGrip.scripts.OnMouseDown(bar.resizeGrip, "RightButton")
+    assert(not bar.resizeGrip.scripts.OnUpdate, "right-click started resizing the Minibar")
+    mouseDown = true
+    bar.resizeGrip.scripts.OnMouseDown(bar.resizeGrip, "LeftButton")
+    bar.resizeGrip.scripts.OnUpdate()
+    assert(bar:GetScale() == 1, "resize click changed the Minibar scale")
+    cursorX, cursorY = 100, 50
+    bar.resizeGrip.scripts.OnUpdate()
+    assert(math.abs(bar:GetScale() - 1.25) < 0.00001
+        and math.abs(bar:GetLeft() * bar:GetScale() - 234) < 0.00001
+        and math.abs(bar:GetTop() * bar:GetScale() - 765) < 0.00001
+        and window:GetScale() == 1 and settings:GetScale() == 1,
+        "Minibar resizing moved its anchor or changed the main window")
+    cursorX, cursorY = 10000, -10000
+    bar.resizeGrip.scripts.OnUpdate()
+    assert(bar:GetScale() == 1.5, "Minibar exceeded its maximum scale")
+    cursorX, cursorY = -10000, 10000
+    bar.resizeGrip.scripts.OnUpdate()
+    assert(bar:GetScale() == 0.65, "Minibar exceeded its minimum scale")
+    cursorX, cursorY = 150, 100
+    bar.resizeGrip.scripts.OnUpdate()
+    mouseDown = false
+    bar.resizeGrip.scripts.OnUpdate()
+    assert(not bar.resizeGrip.scripts.OnUpdate and EZMasterLootDB.activeRollBarScale == 1.25,
+        "Minibar scale was not saved when resizing ended")
+    bar:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 1280, 600)
+    cursorX, cursorY, mouseDown = 100, 100, true
+    bar.resizeGrip.scripts.OnMouseDown(bar.resizeGrip, "LeftButton")
+    cursorX = 300
+    bar.resizeGrip.scripts.OnUpdate()
+    assert(math.abs(bar:GetScale() - 1.28) < 0.00001,
+        "Minibar resizing extended beyond the right edge of the screen")
+    cursorX = 100
+    bar.resizeGrip.scripts.OnUpdate()
+    bar.scripts.OnHide(bar)
+    assert(not bar.resizeGrip.scripts.OnUpdate and EZMasterLootDB.activeRollBarScale == 1.25,
+        "hiding the Minibar did not stop and save resizing")
+    mouseDown = false
+    cursorX, cursorY = 100, 100
+    bar.header.scripts.OnDragStart()
+    bar:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 234, 765)
+    bar.header.scripts.OnDragStop()
+    settings.activeRollBarButton.scripts.OnClick()
+    assert(not bar.shown and not EZMasterLootDB.showActiveRollBar,
+        "active-roll bar could not be disabled")
+    EML.StartRoll(-1, "MS")
+    assert(not bar.shown, "starting a roll reopened the disabled bar")
+    settings.activeRollBarButton.scripts.OnClick()
+    assert(bar.shown and bar.row.shown and bar.row.item.label:find("Thunderfury", 1, true)
+        and bar.row.item.label:find("[TEST]", 1, true) and bar.row.item.label:find("MS", 1, true)
+        and bar.row.timer.label == "10s" and bar.row.leader.label:find("TestPlayerA", 1, true)
+        and bar.row.leader.label:find("|cff33b3ffTestPlayerA|r", 1, true)
+        and bar.height <= 65,
+        "re-enabling the bar did not display the running test roll")
+    window:Hide()
+    clock = oldClock + 1
+    eventFrame.scripts.OnUpdate(eventFrame)
+    assert(not window.shown and bar.shown and bar.row.timer.label == "9s",
+        "active-roll timer stopped while the main window was hidden")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "TestTie rolls 96 (1-100)")
+    assert(bar.row.leader.label:find("Tied lead (2)", 1, true), "active-roll bar did not report a tied leader")
+    clock = oldClock + EZMasterLootDB.rollSeconds
+    eventFrame.scripts.OnUpdate(eventFrame)
+    assert(bar.shown and not bar.row.shown and not window.shown and bar.resultRows[1].shown
+        and bar.resultRows[1].winner.label:find("Tie:", 1, true)
+        and bar.resultRows[1].winner.label:find("|cff33b3ffTestPlayerA|r", 1, true)
+        and bar.resultRows[1].winner.label:find("TestTie", 1, true),
+        "completed tied roll did not show the announced winners")
+    settings.activeRollBarButton.scripts.OnClick()
+    assert(not bar.shown, "disabling the bar did not hide a completed result")
+    settings.activeRollBarButton.scripts.OnClick()
+    assert(bar.shown and bar.resultRows[1].shown, "re-enabling the bar lost an unexpired result")
+    EZMasterLootDB.rollSeconds = 1
+    EML.StartRoll(-2, "OS")
+    assert(bar.row.shown and bar.resultRows[1].shown and bar.height == 106,
+        "a new roll hid the previous result")
+    clock = clock + 1
+    eventFrame.scripts.OnUpdate(eventFrame)
+    assert(not bar.row.shown and bar.resultRows[1].shown and bar.resultRows[2].shown
+        and bar.resultRows[2].winner.label:find("Winner:", 1, true)
+        and bar.resultRows[2].winner.label:find("|cff33b3ffTestPlayerA|r", 1, true),
+        "overlapping results or the winner were not displayed")
+    clock = oldClock + 15
+    eventFrame.scripts.OnUpdate(eventFrame)
+    assert(bar.resultRows[1].shown and not bar.resultRows[2].shown and not window.shown
+        and bar.resultRows[1].winner.label:find("Winner:", 1, true),
+        "the first result did not expire independently with the window hidden")
+    clock = oldClock + 16
+    eventFrame.scripts.OnUpdate(eventFrame)
+    assert(not bar.resultRows[1].shown and bar.height == 24,
+        "the last result did not expire while idle")
+    SlashCmdList.EZMASTERLOOT("clear")
+    SlashCmdList.EZMASTERLOOT("clear")
+    window:Show()
+    EML.StartRoll(-1, "MS")
+    local interrupted = countdownBar().rollSession
+    interrupted.awarded = {testplayera = true}
+    interrupted.trackingInterrupted = true
+    EML.Refresh()
+    assert(bar.row.leader.label:find("Tracking interrupted", 1, true),
+        "interrupted tracking was not flagged on the bar")
+    clock = clock + 1
+    eventFrame.scripts.OnUpdate(eventFrame)
+    assert(bar.resultRows[1].winner.label:find("Verify:", 1, true)
+        and bar.resultRows[1].winner.label:find("TestPlayerA", 1, true),
+        "interrupted result did not flag the announced winner, including already-awarded winners")
+    SlashCmdList.EZMASTERLOOT("clear")
+    EML.StartRoll(-2, "OS")
+    for _, name in ipairs({"TestPlayerA", "TestPlayerB", "TestPlayerC", "TestPlayerD"}) do
+        rollRow(name).deleteButton.scripts.OnClick()
+    end
+    clock = clock + 1
+    eventFrame.scripts.OnUpdate(eventFrame)
+    assert(bar.resultRows[2].shown and bar.resultRows[2].winner.label:find("No rolls received", 1, true),
+        "empty completed roll did not report that no rolls were received")
+    SlashCmdList.EZMASTERLOOT("clear")
+    window:Hide()
+    clock = clock + 5
+    eventFrame.scripts.OnUpdate(eventFrame)
+    EZMasterLootDB.rollSeconds = 10
+    SlashCmdList.EZMASTERLOOT("live")
+    SlashCmdList.EZMASTERLOOT("test")
+    clock = oldClock
+    UnitName, UnitClass, IsInRaid, GetNumSubgroupMembers, RAID_CLASS_COLORS =
+        oldName, oldClass, oldRaid, oldCount, oldColors
+end
+do
+    local old = {party = C_PartyInfo, legacy = GetLootMethod, setter = SetLootMethod, enum = Enum,
+        group = IsInGroup, raid = IsInRaid, leader = UnitIsGroupLeader, exists = UnitExists,
+        nameUtil = NameUtil, name = UnitName, fullName = GetUnitName, guid = UnitGUID,
+        groupCount = GetNumGroupMembers, subgroupCount = GetNumSubgroupMembers,
+        combat = InCombatLockdown, menu = MenuUtil, print = print}
+    local output, menu, calls = {}, nil, {}
+    local inGroup, leader, combat, method, partyID, raidID = true, true, false, 1, nil, nil
+    local members = {player = "Leader Name", party1 = "Alice Mage", party2 = "Bob Warrior"}
+    local ids = {player = "one", party1 = "two", party2 = "three"}
+    print = function(message) output[#output + 1] = message end
+    IsInGroup = function() return inGroup end
+    IsInRaid = function() return false end
+    UnitIsGroupLeader = function() return leader end
+    UnitExists = function(unit) return members[unit] ~= nil end
+    UnitGUID = function(unit) return ids[unit] end
+    NameUtil = {GetUnmodifiedUnitFullName = function(unit) return members[unit] end}
+    GetNumSubgroupMembers = function() return 2 end
+    InCombatLockdown = function() return combat end
+    Enum = {LootMethod = {Masterlooter = 2}}
+    C_PartyInfo = {
+        GetLootMethod = function() return method, partyID, raidID end,
+        SetLootMethod = function(value, name) calls[#calls + 1] = {value, name}; return true end,
+    }
+    MenuUtil = {CreateContextMenu = function(_, build)
+        menu = {entries = {}}
+        function menu:SetScrollMode(height) self.scrollHeight = height end
+        function menu:CreateButton(label, callback) self.entries[#self.entries + 1] = {label, callback} end
+        build(nil, menu)
+    end}
+    settings.masterLooterButton.scripts.OnClick()
+    assert(not menu and output[#output]:find("Disable test mode", 1, true),
+        "master looter settings changed the group in test mode")
+    SlashCmdList.EZMASTERLOOT("live")
+    settings.updateMasterLooter()
+    assert(settings.masterLooterButton.text.label == "Master loot off",
+        "master looter selector did not show the current loot method")
+    settings.masterLooterButton.scripts.OnClick()
+    assert(menu and menu.scrollHeight == 240 and #menu.entries == 3
+        and menu.entries[1][1] == "Alice Mage" and menu.entries[2][1] == "Bob Warrior",
+        "master looter selector did not list party members")
+    menu.entries[1][2]()
+    assert(#calls == 1 and calls[1][1] == 2 and calls[1][2] == "Alice Mage"
+        and output[#output]:find("Verify the group loot setting", 1, true),
+        "selecting a party member did not request master loot using the full name")
+    method, partyID = 2, 1
+    eventFrame.scripts.OnEvent(eventFrame, "PARTY_LOOT_METHOD_CHANGED")
+    assert(settings.masterLooterButton.text.label == "Alice Mage",
+        "loot method changes did not refresh the displayed master looter")
+    members.party1 = "New Player"
+    menu.entries[1][2]()
+    assert(#calls == 1 and output[#output]:find("roster changed", 1, true),
+        "a stale roster entry changed the master looter")
+    members.party1 = "Alice Mage"
+    ids.party1 = "different"
+    menu.entries[1][2]()
+    assert(#calls == 1 and output[#output]:find("roster changed", 1, true),
+        "a replaced group member was accepted")
+    ids.party1 = "two"
+    eventFrame.scripts.OnEvent(eventFrame, "GROUP_ROSTER_UPDATE")
+    menu.entries[1][2]()
+    assert(#calls == 1 and output[#output]:find("roster changed", 1, true),
+        "a menu survived a group roster update")
+    settings.masterLooterButton.scripts.OnClick()
+    members.party2 = "Alice Mage"
+    settings.masterLooterButton.scripts.OnClick()
+    menu.entries[1][2]()
+    assert(#calls == 1 and output[#output]:find("ambiguous", 1, true),
+        "an ambiguous roster name was accepted")
+    members.party2 = "Bob Warrior"
+    settings.masterLooterButton.scripts.OnClick()
+    leader = false
+    menu.entries[1][2]()
+    settings.masterLooterButton.scripts.OnClick()
+    assert(#calls == 1 and output[#output]:find("Only the group leader", 1, true),
+        "non-leaders could change the master looter")
+    leader, combat = true, true
+    settings.masterLooterButton.scripts.OnClick()
+    assert(#calls == 1 and output[#output]:find("outside combat", 1, true),
+        "master loot changes were allowed in combat")
+    combat, inGroup = false, false
+    settings.masterLooterButton.scripts.OnClick()
+    assert(#calls == 1 and output[#output]:find("Join a group", 1, true),
+        "master loot could be changed without a group")
+    inGroup = true
+    C_PartyInfo.SetLootMethod = function() return false end
+    menu.entries[1][2]()
+    assert(output[#output]:find("rejected", 1, true), "a rejected loot change was reported as successful")
+    C_PartyInfo.SetLootMethod = function() return nil end
+    menu.entries[1][2]()
+    assert(output[#output]:find("did not confirm", 1, true), "an unconfirmed loot change was reported as successful")
+    C_PartyInfo.SetLootMethod = function() error("blocked") end
+    menu.entries[1][2]()
+    assert(output[#output]:find("Could not change", 1, true), "loot API errors were not reported")
+    C_PartyInfo.SetLootMethod = nil
+    SetLootMethod = function(value, name) calls[#calls + 1] = {value, name} end
+    menu.entries[2][2]()
+    assert(calls[2][1] == "master" and calls[2][2] == "Bob Warrior",
+        "legacy master loot API did not receive the selected name")
+    SetLootMethod = nil
+    menu.entries[1][2]()
+    assert(output[#output]:find("unavailable", 1, true), "missing loot API was not reported")
+    IsInRaid = function() return true end
+    GetNumGroupMembers = function() return 2 end
+    members.raid1, members.raid2 = "Leader Name", "Alice Mage"
+    ids.raid1, ids.raid2 = "one", "two"
+    method, partyID, raidID = 2, nil, 2
+    eventFrame.scripts.OnEvent(eventFrame, "GROUP_ROSTER_UPDATE")
+    assert(settings.masterLooterButton.text.label == "Alice Mage",
+        "raid master looter did not refresh on roster changes")
+    partyID, raidID = 0, nil
+    eventFrame.scripts.OnEvent(eventFrame, "PARTY_LOOT_METHOD_CHANGED")
+    assert(settings.masterLooterButton.text.label == "Leader Name",
+        "the player's master looter status was not shown in a raid")
+    settings.masterLooterButton.scripts.OnClick()
+    assert(#menu.entries == 2 and menu.entries[1][1] == "Alice Mage",
+        "master looter selector did not list raid members")
+    SlashCmdList.EZMASTERLOOT("test")
+    C_PartyInfo, GetLootMethod, SetLootMethod, Enum = old.party, old.legacy, old.setter, old.enum
+    IsInGroup, IsInRaid, UnitIsGroupLeader, UnitExists = old.group, old.raid, old.leader, old.exists
+    NameUtil, UnitName, GetUnitName, UnitGUID = old.nameUtil, old.name, old.fullName, old.guid
+    GetNumGroupMembers, GetNumSubgroupMembers = old.groupCount, old.subgroupCount
+    InCombatLockdown, MenuUtil, print = old.combat, old.menu, old.print
+    settings.updateMasterLooter()
+end
+do
     local function settingsText(label)
         for _, frame in ipairs(frames) do
             if frame.parent == settings and frame.kind == "FontString" and frame.label == label then return frame end
@@ -573,12 +992,14 @@ do
     local sections = {
         {label = "LOOT DISTRIBUTION", controls = {settings.bankEdit, settings.deEdit, settings.confirmAwardsButton}},
         {label = "ROLLS & STANDINGS", controls = {settings.durationEdit, settings.plusEnabledButton}},
-        {label = "WOW LOOT SETTINGS", controls = {settings.thresholdButtons[1]}},
-        {label = "DISPLAY & HISTORY", controls = {settings.motionButton, settings.keepOpenButton, settings.recentLimitEdit}},
+        {label = "WOW LOOT SETTINGS", controls = {settings.masterLooterButton, settings.thresholdButtons[1]}},
+        {label = "DISPLAY & HISTORY", controls = {
+            settings.showOnLootButton, settings.showOnMenuRollButton,
+            settings.keepOpenButton, settings.activeRollBarButton, settings.recentLimitEdit}},
     }
     for i, section in ipairs(sections) do
         local top = settingsText(section.label).point[3]
-        local bottom = sections[i + 1] and settingsText(sections[i + 1].label).point[3] or -448
+        local bottom = sections[i + 1] and settingsText(sections[i + 1].label).point[3] or -536
         local previousBottom = top - 14
         for _, control in ipairs(section.controls) do
             assert(control.point[3] < previousBottom and control.point[3] - control.height > bottom,
@@ -592,9 +1013,12 @@ do
         {"Confirm awards (GIVE, BANK, DE)", settings.confirmAwardsButton},
         {"Roll timer (seconds)", settings.durationEdit},
         {"Enable MS>OS+1", settings.plusEnabledButton},
-        {"Subtle winner animation", settings.motionButton},
-        {"Keep window open after looting", settings.keepOpenButton},
-        {"Recent loot awards (1-200)", settings.recentLimitEdit},
+        {"Master looter", settings.masterLooterButton},
+        {"Automatically open when looting", settings.showOnLootButton},
+        {"Automatically open when rolling", settings.showOnMenuRollButton},
+        {"Automatically Close", settings.keepOpenButton},
+        {"Minibar", settings.activeRollBarButton},
+        {"Recent loot listings", settings.recentLimitEdit},
     }
     for _, row in ipairs(rows) do
         local label, control = settingsText(row[1]), row[2]
@@ -603,10 +1027,10 @@ do
             and control.point[2] + control.width == settings.width - 18,
             row[1] .. " is not aligned or overlaps its control")
     end
-    local groupLabel = settingsText("Loot threshold (group)")
+    local groupLabel = settingsText("Loot threshold")
     assert(groupLabel.point[3] > settings.thresholdButtons[1].point[3],
         "group loot threshold label is not above its controls")
-    for _, label in ipairs({"Toggles and loot threshold apply immediately.",
+    for _, label in ipairs({"Toggles and group loot settings apply immediately.",
         "Names: focus loss. Numbers: Enter or Save."}) do
         local help = settingsText(label)
         assert(help.point[2] + help:GetStringWidth() + 8
@@ -617,10 +1041,16 @@ end
 do
     assert(EZMasterLootDB.confirmAwards == true and settings.confirmAwardsButton.text.label == "ON",
         "award confirmations are not enabled by default")
-    assert(EZMasterLootDB.visualMotion == true and settings.motionButton.text.label == "ON",
-        "winner motion is not enabled by default")
-    assert(EZMasterLootDB.keepOpenAfterLoot == false and settings.keepOpenButton.text.label == "OFF",
-        "keep-open setting did not default to off")
+    assert(not settings.motionButton and not visibleText("Subtle winner animation"),
+        "winner animation still has a settings control")
+    assert(EZMasterLootDB.showOnLoot == true and settings.showOnLootButton.text.label == "ON",
+        "automatic loot opening is not enabled by default")
+    assert(EZMasterLootDB.showOnMenuRoll == true and settings.showOnMenuRollButton.text.label == "ON",
+        "opening on default-menu rolls is not enabled by default")
+    assert(EZMasterLootDB.keepOpenAfterLoot == false and settings.keepOpenButton.text.label == "ON",
+        "automatic closing did not default to on")
+    assert(EZMasterLootDB.showActiveRollBar and settings.activeRollBarButton.text.label == "ON",
+        "active-roll bar did not default to on")
     assert(EZMasterLootDB.plusEnabled == true and settings.plusEnabledButton.text.label == "ON",
         "MS>OS+1 is not enabled by default")
     assert(EZMasterLootDB.recentLootLimit == 3 and settings.recentLimitEdit:GetText() == "3",
@@ -647,10 +1077,6 @@ do
         and visibleText("No players recorded yet."):GetStringWidth() <= 365,
         "disabled test rolls created +1 records or the standings empty state was missing")
     window.lootTab.scripts.OnClick()
-    settings.motionButton.scripts.OnClick()
-    assert(not EZMasterLootDB.visualMotion and settings.motionButton.text.label == "OFF",
-        "winner motion could not be disabled")
-    settings.motionButton.scripts.OnClick()
     settings.confirmAwardsButton.scripts.OnClick()
     assert(EZMasterLootDB.confirmAwards == false and settings.confirmAwardsButton.text.label == "OFF",
         "award confirmations could not be disabled")
@@ -900,7 +1326,7 @@ do
     assert(statusRow("Scout Stone") and statusRow("Scout Stone").text.textColor[1] == 0.2,
         "a Forever +1 entry did not match the roster's full character name")
     window.lootTab.scripts.OnClick()
-    rollButton(rollRow("Scout Stone"), "X").scripts.OnClick()
+    rollRow("Scout Stone").deleteButton.scripts.OnClick()
     UnitName, GetUnitName, UnitClass = oldName, oldFullName, oldClass
     IsInRaid, GetNumSubgroupMembers, GetBuildInfo, RAID_CLASS_COLORS = oldRaid, oldCount, oldBuild, oldColors
     EML.Refresh()
@@ -912,7 +1338,7 @@ assert(rollRow("TestPlayerZ") and rollRow("TestPlayerA")
     and firstItem.point[3] - visibleText("ACTIVE ROLL").point[3] == 60
     and #itemButtons(firstItem) == 0 and #itemButtons(secondItem) == 4,
     "switching selection interrupted the active roll or showed the wrong buttons")
-rollButton(rollRow("TestPlayerZ"), "X").scripts.OnClick()
+rollRow("TestPlayerZ").deleteButton.scripts.OnClick()
 firstItem.scripts.OnClick(firstItem, "LeftButton")
 eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "TestPlayerE rolls 101 (1-100)")
 assert(not rollRow("TestPlayerE"), "out-of-range roll was recorded")
@@ -931,16 +1357,17 @@ eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "TestPlayerB rolls 95 
 local removed = rollRow("TestPlayerD")
 assert(removed.mouseEnabled == false and not removed.scripts.OnClick,
     "roll row still responds to clicks")
-rollButton(removed, "X").scripts.OnClick()
+removed.deleteButton.scripts.OnClick()
 assert(not rollRow("TestPlayerD") and #EZMasterLootDB.history == 0, "remove action awarded loot")
 local removedDirectly = rollRow("TestPlayerC")
-local removeButton = rollButton(removedDirectly, "X")
+local removeButton = removedDirectly.deleteButton
 local giveButton = rollButton(removedDirectly, "GIVE")
-assert(#itemButtons(removedDirectly) == 2 and removeButton and giveButton, "roll action buttons are missing")
-assert(removeButton.point[1] == "LEFT" and removeButton.point[3] == "LEFT"
-    and removeButton.point[4] >= 0
-    and removeButton.point[4] + removeButton.width <= removedDirectly.text.point[2],
-    "remove button is not on the left of the player name")
+assert(#itemButtons(removedDirectly) == 1 and removeButton and giveButton, "roll action buttons are missing")
+assert(removeButton.icon.texture == "Interface\\AddOns\\EZMasterLoot\\media\\trash.tga"
+    and removeButton.width == 20 and removeButton.icon.width == 14
+    and removeButton.point[1] == "RIGHT" and removeButton.point[3] == "RIGHT"
+    and giveButton.point[4] <= removeButton.point[4] - removeButton.width,
+    "trash button is not positioned to the right of GIVE")
 assert(removedDirectly.text.point[2] + removedDirectly.text.width <= removedDirectly.score.point[2],
     "player name overlaps the roll score")
 assert(giveButton.point[1] == "RIGHT" and giveButton.point[3] == "RIGHT"
@@ -948,9 +1375,14 @@ assert(giveButton.point[1] == "RIGHT" and giveButton.point[3] == "RIGHT"
     >= removedDirectly.score.point[2] + removedDirectly.score.width, "GIVE overlaps the score")
 removeButton.scripts.OnEnter(removeButton)
 assert(GameTooltip.label == "Remove roll for TestPlayerC", "remove tooltip is missing")
+assert(removeButton.icon.vertexColor[1] == 1 and removeButton.icon.vertexColor[2] == 0.47,
+    "remove icon did not highlight on hover")
+removeButton.scripts.OnLeave(removeButton)
+assert(not GameTooltip.shown and removeButton.icon.vertexColor[1] == 0.65,
+    "remove icon did not return to its normal appearance")
 removeButton.scripts.OnClick()
 assert(not rollRow("TestPlayerC") and rollRow("TestPlayerA") and rollRow("TestPlayerB")
-    and #EZMasterLootDB.history == 0, "X removed the wrong roll or awarded loot")
+    and #EZMasterLootDB.history == 0, "trash removed the wrong roll or awarded loot")
 eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "TestPlayerD rolls 99 (1-100)")
 eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "testplayerc-Realm rolls 99 (1-100)")
 assert(rollRow("TestPlayerD") and rollRow("TestPlayerD").score.label == "99"
@@ -967,12 +1399,9 @@ for _, frame in ipairs(frames) do
         and frame.icon.texture == "Interface\\Cursor\\LootAll"), "loot-bag button remains")
 end
 local selectedRoll = rollRow("TestPlayerB")
-local rollButtons = {rollButton(selectedRoll, "GIVE"), rollButton(selectedRoll, "X")}
-for _, button in ipairs(rollButtons) do
-    assert(button.height == 22, "roll actions do not use the compact control height")
-    assertActionAppearance(button, settings.saveButton)
-end
-local awardButton = rollButtons[1]
+local awardButton = rollButton(selectedRoll, "GIVE")
+assert(awardButton.height == 22, "GIVE does not use the compact control height")
+assertActionAppearance(awardButton, settings.saveButton)
 awardButton.scripts.OnEnter(awardButton)
 assert(GameTooltip.label == "Award item to TestPlayerB", "award tooltip missing")
 awardButton.scripts.OnClick()
@@ -1041,11 +1470,11 @@ assert(lootRow("Thunderfury") and #historyDetails() == 0, "history player did no
 lootRow("Thunderfury").scripts.OnClick(lootRow("Thunderfury"), "LeftButton")
 assert(visibleText("TestPlayerB") and visibleText("84"), "history item did not reveal its award")
 local sampleAward = historyDetails()[1]
-assert(not sampleAward.disclosure and not sampleAward.scripts.OnClick
+assert(not sampleAward.disclosure and not sampleAward.scripts.OnClick and sampleAward.deleteButton
     and sampleAward.player.point[2] == 8
     and sampleAward.player.point[2] + sampleAward.player.width < sampleAward.methodBadge.point[2]
     and visibleText("hover awards to see rolls"),
-    "award row still has an expansion arrow or click action")
+    "award row does not support icon deletion or hover details")
 sampleAward.scripts.OnEnter(sampleAward)
 local preview = window.historyRollTooltip
 assert(preview.shown and not GameTooltip.shown and preview.owner == sampleAward
@@ -1059,6 +1488,11 @@ assert(preview.shown and not GameTooltip.shown and preview.owner == sampleAward
     "hover did not show the interrupted saved roll list and awarded player")
 sampleAward.scripts.OnLeave(sampleAward)
 assert(not preview.shown, "roll history tooltip remained visible after leaving the award")
+sampleAward.scripts.OnEnter(sampleAward)
+sampleAward.deleteButton.scripts.OnEnter(sampleAward.deleteButton)
+assert(not preview.shown and GameTooltip.label == "Delete this award only",
+    "hovering the award trash icon did not replace the roll preview with its tooltip")
+sampleAward.deleteButton.scripts.OnLeave(sampleAward.deleteButton)
 assert(preview.width == preview.content.width + 12 and preview.scroll.width == preview.content.width
     and preview.rows[1].width == preview.content.width and preview.content.width < 298
     and preview.rows[1].text.point[2] == 10
@@ -1250,7 +1684,7 @@ assert(historyPlayerRow("Alice").height == 22 and historyPlayerRow("Alice").coun
     and historyPlayerRow("Alice").point[3] - historyPlayerRow("Alice-Realm").point[3] == 26,
     "history player rows are not compact or evenly spaced")
 historyPlayerRow("Alice").scripts.OnClick(historyPlayerRow("Alice"), "RightButton")
-assert(not lootRow("History Sword"), "right-click expanded a history player")
+assert(not lootRow("History Sword") and not actionButton("DELETE"), "right-click changed a history player")
 historyPlayerRow("Alice").scripts.OnClick(historyPlayerRow("Alice"), "LeftButton")
 assert(lootRow("History Sword") and lootRow("History Blade")
     and lootRow("History Sword").trackingLabel.label == "2 AWARDS" and #historyDetails() == 0
@@ -1285,7 +1719,7 @@ lootRow("History Sword").scripts.OnClick(lootRow("History Sword"), "LeftButton")
 local details = historyDetails()
 assert(lootRow("History Sword").disclosure.label == "-"
     and lootRow("History Blade").disclosure.label == "+"
-    and not details[1].disclosure and not details[1].scripts.OnClick,
+    and not details[1].disclosure and not details[1].scripts.OnClick and details[1].deleteButton,
     "history disclosure indicators or non-expandable award rows are incorrect")
 assert(#details == 2 and details[1].player.label == "Alice" and details[1].method.label == "MS"
     and details[1].roll.label == "Roll: 77"
@@ -1708,6 +2142,176 @@ assert(search.placeholder.shown and historyPlayerRow("Alice") and historyPlayerR
 local historyFrameCount = #frames
 for i = 1, 5 do EML.Refresh() end
 assert(#frames == historyFrameCount, "history refresh allocated additional UI objects")
+do
+    local originalHistory, originalPlus = EZMasterLootDB.history, EZMasterLootDB.plusPlayers
+    local function resetHistory()
+        EZMasterLootDB.history = {
+            {item = historyLink, recipient = "Alice"},
+            {item = historyLinkVariant, recipient = "alice"},
+            {item = historyLink, recipient = "Bob"},
+            {item = historyLink, recipient = "Alice-Realm"},
+            {item = otherLink, recipient = "Alice"},
+            {item = otherLink, recipient = "Bob"},
+        }
+        search:SetText("")
+        EML.Refresh()
+    end
+    EZMasterLootDB.plusPlayers = {alice = {name = "Alice", count = 9}}
+    resetHistory()
+    local player = historyPlayerRow("Alice")
+    assert(player.clicks[2] == nil and player.deleteButton.parent == player
+        and player.deleteButton.icon.texture == "Interface\\AddOns\\EZMasterLoot\\media\\trash.tga"
+        and player.deleteButton.width == 20 and player.deleteButton.icon.width == 14
+        and player.text.point[2] + player.text.width < player.width + player.countBadge.point[2] - player.countBadge.width
+        and player.width + player.countBadge.point[2] < player.width + player.deleteButton.point[4] - player.deleteButton.width,
+        "player trash icon or row layout is incorrect")
+    player.deleteButton.scripts.OnEnter(player.deleteButton)
+    assert(GameTooltip.label == "Delete this player's loot history" and player.deleteButton.icon.vertexColor[1] == 1,
+        "player trash icon did not show its tooltip or hover state")
+    player.deleteButton.scripts.OnLeave(player.deleteButton)
+    assert(not GameTooltip.shown and player.deleteButton.icon.vertexColor[1] == 0.65,
+        "player trash icon did not restore its normal state")
+    player.deleteButton.scripts.OnClick()
+    assert(#EZMasterLootDB.history == 6 and visibleText("Delete 3 awards for this player?")
+        and actionButton("DELETE") and actionButton("CANCEL"),
+        "player trash icon did not request confirmation")
+    actionButton("CANCEL").scripts.OnClick()
+    assert(#EZMasterLootDB.history == 6 and not actionButton("DELETE"), "cancel deleted player history")
+    player = historyPlayerRow("Alice")
+    player.deleteButton.scripts.OnClick()
+    actionButton("DELETE").scripts.OnClick()
+    assert(#EZMasterLootDB.history == 3 and not historyPlayerRow("Alice")
+        and historyPlayerRow("Alice-Realm") and historyPlayerRow("Bob")
+        and #recentHistoryRows() == 3 and recentHistoryRows()[1].player.label == "Bob"
+        and EZMasterLootDB.plusPlayers.alice.count == 9,
+        "deleting a player removed other players or changed standings and recent loot")
+
+    resetHistory()
+    player = historyPlayerRow("Alice")
+    player.scripts.OnClick(player, "LeftButton")
+    local item = lootRow("History Sword")
+    assert(item.clicks[2] == nil and item.deleteButton.parent == item
+        and item.width + item.trackingLabel.point[2] < item.width + item.deleteButton.point[4] - item.deleteButton.width,
+        "item trash icon or row layout is incorrect")
+    item.scripts.OnClick(item, "RightButton")
+    assert(not actionButton("DELETE"), "right-clicking an item still opened deletion")
+    item.deleteButton.scripts.OnClick()
+    assert(visibleText("Delete 2 awards for this player's item?"), "player item deletion scope is unclear")
+    actionButton("DELETE").scripts.OnClick()
+    assert(#EZMasterLootDB.history == 4 and historyPlayerRow("Alice").count.label == "1 AWARD"
+        and not lootRow("History Sword") and lootRow("History Blade")
+        and EZMasterLootDB.history[1].recipient == "Bob" and EZMasterLootDB.history[2].recipient == "Alice-Realm",
+        "item deletion removed another player's awards or failed to group matching item IDs")
+
+    resetHistory()
+    EZMasterLootDB.history[2].item = historyLink
+    EZMasterLootDB.history[2].recipient = "Alice"
+    local firstAward, secondAward = EZMasterLootDB.history[1], EZMasterLootDB.history[2]
+    player = historyPlayerRow("Alice")
+    if player.disclosure.label ~= "-" then player.scripts.OnClick(player, "LeftButton") end
+    item = lootRow("History Sword")
+    if item.disclosure.label ~= "-" then item.scripts.OnClick(item, "LeftButton") end
+    local award = historyDetails()[2]
+    assert(not award.scripts.OnClick and award.deleteButton.parent == award
+        and award.roll.point[2] + award.roll.width < award.width + award.deleteButton.point[4] - award.deleteButton.width,
+        "award trash icon or row layout is incorrect")
+    award.deleteButton.scripts.OnClick()
+    assert(#EZMasterLootDB.history == 6 and visibleText("Delete this award?")
+        and actionButton("DELETE") and actionButton("CANCEL"),
+        "award trash icon did not request confirmation")
+    actionButton("CANCEL").scripts.OnClick()
+    assert(#EZMasterLootDB.history == 6 and not actionButton("DELETE"), "cancel deleted an individual award")
+    award = historyDetails()[2]
+    award.deleteButton.scripts.OnClick()
+    EML.Refresh()
+    assert(visibleText("Delete this award?"), "refresh discarded individual award confirmation")
+    actionButton("DELETE").scripts.OnClick()
+    assert(#EZMasterLootDB.history == 5 and EZMasterLootDB.history[1] == firstAward
+        and EZMasterLootDB.history[2] ~= secondAward and historyPlayerRow("Alice").count.label == "2 AWARDS"
+        and lootRow("History Sword").trackingLabel.label == "1 AWARD"
+        and #recentHistoryRows() == 3 and EZMasterLootDB.plusPlayers.alice.count == 9,
+        "deleting an individual award changed another identical award or standings")
+
+    resetHistory()
+    search:SetText("History Sword")
+    local searchAward = historyDetails()[3]
+    assert(searchAward.player.label == "Bob", "item search award order was unexpected")
+    searchAward.deleteButton.scripts.OnClick()
+    assert(visibleText("Delete this award?"), "item search did not confirm individual award deletion")
+    actionButton("DELETE").scripts.OnClick()
+    assert(#EZMasterLootDB.history == 5 and not historyPlayerRow("Bob")
+        and lootRow("History Sword").trackingLabel.label == "3 AWARDS"
+        and EZMasterLootDB.history[1].recipient == "Alice" and EZMasterLootDB.history[2].recipient == "alice",
+        "deleting an item search award removed other recipients' records")
+
+    resetHistory()
+    search:SetText("History Sword")
+    searchAward = historyDetails()[1]
+    searchAward.deleteButton.scripts.OnClick()
+    local staleAwardConfirm = actionButton("DELETE").scripts.OnClick
+    table.remove(EZMasterLootDB.history, 1)
+    table.insert(EZMasterLootDB.history, 1, {item = historyLink, recipient = "Alice"})
+    local priorPrint, staleMessages = print, {}
+    print = function(message) staleMessages[#staleMessages + 1] = message end
+    staleAwardConfirm()
+    print = priorPrint
+    assert(#EZMasterLootDB.history == 6 and not actionButton("DELETE")
+        and staleMessages[#staleMessages]:find("History changed", 1, true),
+        "a stale individual award confirmation deleted another record")
+
+    resetHistory()
+    player = historyPlayerRow("Alice")
+    if player.disclosure.label ~= "-" then player.scripts.OnClick(player, "LeftButton") end
+    search:SetText("History Sword")
+    item = lootRow("History Sword")
+    item.deleteButton.scripts.OnClick()
+    assert(visibleText("Delete 4 awards for this item (all players)?"),
+        "item search did not request confirmation for all players")
+    local staleConfirm = actionButton("DELETE").scripts.OnClick
+    EZMasterLootDB.history[#EZMasterLootDB.history + 1] = {item = historyLink, recipient = "NewPlayer"}
+    local oldPrint, messages = print, {}
+    print = function(message) messages[#messages + 1] = message end
+    staleConfirm()
+    print = oldPrint
+    assert(#EZMasterLootDB.history == 7 and not actionButton("DELETE")
+        and messages[#messages]:find("History changed", 1, true),
+        "a stale confirmation deleted new history or failed to report the change")
+    item = lootRow("History Sword")
+    item.deleteButton.scripts.OnClick()
+    local changedSearchConfirm = actionButton("DELETE").scripts.OnClick
+    search:SetText("History Blade")
+    print = function(message) messages[#messages + 1] = message end
+    changedSearchConfirm()
+    print = oldPrint
+    assert(#EZMasterLootDB.history == 7 and not actionButton("DELETE"),
+        "a stale confirmation survived a search change")
+    search:SetText("History Sword")
+    item = lootRow("History Sword")
+    item.deleteButton.scripts.OnClick()
+    assert(visibleText("Delete 5 awards for this item (all players)?"), "updated item count was not confirmed")
+    actionButton("DELETE").scripts.OnClick()
+    assert(#EZMasterLootDB.history == 2 and not lootRow("History Sword")
+        and EZMasterLootDB.history[1].item == otherLink and EZMasterLootDB.history[2].item == otherLink
+        and #recentHistoryRows() == 2 and EZMasterLootDB.plusPlayers.alice.count == 9,
+        "deleting an item across players did not preserve unrelated awards and standings")
+    EZMasterLootDB.history = {
+        {item = "Legacy Item", recipient = "Alice"},
+        {item = "Legacy Item", recipient = "Bob"},
+        {item = "Other Legacy Item", recipient = "Alice"},
+    }
+    search:SetText("")
+    player = historyPlayerRow("Alice")
+    if player.disclosure.label ~= "-" then player.scripts.OnClick(player, "LeftButton") end
+    item = lootRow("Legacy Item")
+    item.deleteButton.scripts.OnClick()
+    actionButton("DELETE").scripts.OnClick()
+    assert(#EZMasterLootDB.history == 2 and EZMasterLootDB.history[1].recipient == "Bob"
+        and EZMasterLootDB.history[2].item == "Other Legacy Item",
+        "deleting a legacy item did not preserve other players and items")
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = originalHistory, originalPlus
+    search:SetText("")
+    EML.Refresh()
+end
 search:SetText("alice")
 actionButton("CLEAR").scripts.OnClick()
 assert(#EZMasterLootDB.history == 0 and visibleText("No loot history yet.")
@@ -1728,8 +2332,11 @@ local skin = {Shell = function(frame, opts)
     Button = function(button)
         assert(not button.ezMasterLootHeaderButton, "optional skin replaced a custom header button")
     end, CloseButton = function() end,
-    EditBox = function() end, ScrollBar = function() error("custom scrollbar was reskinned") end}
+    EditBox = function(edit) edit.wasSkinned = true end,
+    ScrollBar = function() error("custom scrollbar was reskinned") end}
 applySkin(skin)
+assert(window.lootRulesEdit.wasSkinned and window.discordLinkEdit.wasSkinned,
+    "late skin registration did not style the announcement fields")
 assert(not named.EZMasterLootFrame.shellBackground.shown, "custom shell obscures optional skin")
 assert(window.header.alpha == 1 and window.accent.alpha == 1, "skin hid the custom header")
 for _, border in ipairs(window.borders) do
@@ -1761,7 +2368,279 @@ function GetMasterLootCandidate(slot, index)
 end
 function GiveMasterLoot() liveAwards = liveAwards + 1 end
 do
-    local oldParty = C_PartyInfo
+    local oldParty, oldLootFrame, oldMaster = C_PartyInfo, LootFrame, MasterLooterFrame
+    local oldHistory, oldPlayers, oldLink, oldAwards, oldClock, oldPlusEnabled =
+        EZMasterLootDB.history, EZMasterLootDB.plusPlayers, liveItemLink, liveAwards, clock, EZMasterLootDB.plusEnabled
+    local oldBank, oldConfirm = EZMasterLootDB.bankCharacter, EZMasterLootDB.confirmAwards
+    local owner = {}
+    liveItemLink = "|cffa335ee|Hitem:19019:0:0:0|h[Live Item]|h|r"
+    LootFrame = {selectedLootFrame = owner, selectedSlot = 1, selectedItemLink = liveItemLink}
+    MasterLooterFrame = {}
+    C_PartyInfo = {GetLootMethod = function() return "master", 0 end}
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    local immediate, synchronous, closeOnClear = false, false, false
+    nativeSelectBody = function(id)
+        MasterLooterFrame.slot, MasterLooterFrame.candidateId = LootFrame.selectedSlot, id
+        if immediate then MasterLooterFrame_GiveMasterLoot() end
+    end
+    nativeGiveBody = function()
+        GiveMasterLoot(MasterLooterFrame.slot, MasterLooterFrame.candidateId)
+        if synchronous then
+            eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+            if closeOnClear then eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED") end
+        end
+    end
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    window.lootTab.scripts.OnClick()
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 75 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
+    MasterLooterFrame_SelectLootRecipient(1, "LivePlayer")
+    assert(#EZMasterLootDB.history == 0, "selecting a native recipient recorded an unconfirmed award")
+    MasterLooterFrame_GiveMasterLoot()
+    assert(#EZMasterLootDB.history == 0, "native award was recorded before its loot slot cleared")
+    EZMasterLootDB.bankCharacter, EZMasterLootDB.confirmAwards = "LivePlayer", false
+    local pendingCount = liveAwards
+    itemButtons(lootRow("Live Item"))[3].scripts.OnClick()
+    assert(liveAwards == pendingCount and #EZMasterLootDB.history == 0,
+        "addon award bypassed a pending native assignment")
+    EZMasterLootDB.bankCharacter, EZMasterLootDB.confirmAwards = oldBank, oldConfirm
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 2)
+    assert(#EZMasterLootDB.history == 0, "another cleared slot confirmed a native award")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    local entry = EZMasterLootDB.history[1]
+    assert(#EZMasterLootDB.history == 1 and entry.item == liveItemLink and entry.recipient == "LivePlayer"
+        and entry.method == "MS" and entry.roll == 75
+        and entry.rollHistory and entry.rollHistory.kind == "MS"
+        and EZMasterLootDB.plusPlayers.liveplayer.count == 1,
+        "native MS assignment lost its item, recipient, roll snapshot, or +1 update")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    assert(#EZMasterLootDB.history == 1, "duplicate slot events duplicated native history")
+
+    immediate, synchronous, closeOnClear = true, true, true
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 87 (1-100)")
+    MasterLooterFrame_SelectLootRecipient(1, "LivePlayer")
+    assert(#EZMasterLootDB.history == 2 and EZMasterLootDB.history[1].recipient == "LivePlayer"
+        and EZMasterLootDB.history[1].roll == 87 and EZMasterLootDB.history[1].method == "MS"
+        and EZMasterLootDB.plusPlayers.liveplayer.count == 2,
+        "synchronous native MS assignment lost a late roll or +1 after the loot window closed")
+
+    immediate, synchronous, closeOnClear = false, false, false
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 50 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
+    MasterLooterFrame_SelectLootRecipient(1, "OtherPlayer")
+    MasterLooterFrame_GiveMasterLoot()
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    assert(#EZMasterLootDB.history == 3 and EZMasterLootDB.history[1].method == "Assigned"
+        and EZMasterLootDB.history[1].recipient == "OtherPlayer" and not EZMasterLootDB.plusPlayers.otherplayer
+        and EZMasterLootDB.plusPlayers.liveplayer.count == 2,
+        "an MS assignment to a nonparticipant changed standings or was mislabeled")
+
+    EML.StartRoll(1, "OS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 65 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
+    MasterLooterFrame_SelectLootRecipient(1, "LivePlayer")
+    MasterLooterFrame_GiveMasterLoot()
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    assert(#EZMasterLootDB.history == 4 and EZMasterLootDB.history[1].method == "OS"
+        and EZMasterLootDB.plusPlayers.liveplayer.count == 2,
+        "native OS assignment changed +1 standings or lost its roll method")
+
+    EZMasterLootDB.plusEnabled = false
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 70 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
+    MasterLooterFrame_SelectLootRecipient(1, "LivePlayer")
+    MasterLooterFrame_GiveMasterLoot()
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    assert(#EZMasterLootDB.history == 5 and EZMasterLootDB.history[1].method == "MS"
+        and EZMasterLootDB.plusPlayers.liveplayer.count == 2,
+        "native MS assignment changed standings while +1 was disabled")
+    EZMasterLootDB.plusEnabled = oldPlusEnabled
+
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
+    MasterLooterFrame_SelectLootRecipient(1, "LivePlayer")
+    liveItemLink = "|cffa335ee|Hitem:2:0:0:0|h[Other Item]|h|r"
+    MasterLooterFrame_GiveMasterLoot()
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    assert(#EZMasterLootDB.history == 5 and EZMasterLootDB.plusPlayers.liveplayer.count == 2,
+        "a changed item was recorded as the previous native selection")
+    liveItemLink = LootFrame.selectedItemLink
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_READY")
+
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
+    MasterLooterFrame_SelectLootRecipient(1, "LivePlayer")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    clock = clock + 3
+    eventFrame.scripts.OnUpdate(eventFrame)
+    assert(#EZMasterLootDB.history == 5, "canceled native confirmation created history")
+
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
+    MasterLooterFrame_SelectLootRecipient(1, "LivePlayer")
+    MasterLooterFrame_GiveMasterLoot()
+    local messages, previousPrint = {}, print
+    print = function(message) messages[#messages + 1] = message end
+    clock = clock + 11
+    eventFrame.scripts.OnUpdate(eventFrame)
+    print = previousPrint
+    assert(#EZMasterLootDB.history == 5 and messages[1] and messages[1]:find("Could not confirm", 1, true),
+        "timed-out native award was recorded or not reported")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    assert(nativeHookCounts.MasterLooterFrame_SelectLootRecipient == 1
+        and nativeHookCounts.MasterLooterFrame_GiveMasterLoot == 1,
+        "native assignment hooks were registered more than once")
+    nativeSelectBody, nativeGiveBody = nil, nil
+    C_PartyInfo, LootFrame, MasterLooterFrame, liveItemLink = oldParty, oldLootFrame, oldMaster, oldLink
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers, liveAwards, clock =
+        oldHistory, oldPlayers, oldAwards, oldClock
+end
+do
+    local oldParty, oldLootFrame = C_PartyInfo, LootFrame
+    local oldBank, oldDE, oldHistory, oldConfirm = EZMasterLootDB.bankCharacter,
+        EZMasterLootDB.disenchanterCharacter, EZMasterLootDB.history, EZMasterLootDB.confirmAwards
+    local oldAwards, oldLink, oldClock = liveAwards, liveItemLink, clock
+    local owner = {}
+    liveItemLink = "|cffa335ee|Hitem:19019:0:0:0|h[Live Item]|h|r"
+    LootFrame = {selectedLootFrame = owner, selectedSlot = 1, selectedItemLink = liveItemLink}
+    C_PartyInfo = {GetLootMethod = function() return "master", 0 end}
+    EZMasterLootDB.bankCharacter, EZMasterLootDB.disenchanterCharacter = "LivePlayer", "LivePlayer"
+    EZMasterLootDB.history, EZMasterLootDB.confirmAwards = {}, true
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
+    local function buildMenu(menuOwner)
+        local root = {buttons = {["Assign Loot"] = true, ["Request Roll"] = true}, labels = {}}
+        function root:CreateDivider() self.divider = true end
+        function root:CreateButton(label, callback)
+            local name = label:match("^|cff%x%x%x%x%x%x(.-)|r$") or label
+            self.buttons[name], self.labels[name] = callback, label
+        end
+        menuModifiers.MENU_GROUP_LOOT(menuOwner, root)
+        return root
+    end
+    local root = buildMenu(owner)
+    assert(root.divider and root.buttons["Assign Loot"] and root.buttons["Request Roll"]
+        and root.buttons.MS and root.buttons.OS and root.buttons.BANK and root.buttons.DE,
+        "default master-loot menu did not retain Blizzard entries and add addon actions")
+    assert(root.labels.MS == "|cff80d999MS|r" and root.labels.OS == "|cff87baedOS|r"
+        and root.labels.BANK == "|cffffc76eBANK|r" and root.labels.DE == "|cffc9a3e8DE|r",
+        "default master-loot addon actions did not use their matching button colors")
+    assert(not buildMenu({}).buttons.MS, "addon actions appeared in an unrelated menu")
+    C_PartyInfo.GetLootMethod = function() return "group", 0 end
+    assert(not buildMenu(owner).buttons.MS, "addon actions appeared without master-loot authority")
+    C_PartyInfo.GetLootMethod = function() return "master", 0 end
+    settings.showOnLootButton.scripts.OnClick()
+    settings.showOnMenuRollButton.scripts.OnClick()
+    assert(not EZMasterLootDB.showOnMenuRoll and settings.showOnMenuRollButton.text.label == "OFF",
+        "opening on default-menu rolls could not be disabled")
+    window:Hide()
+    root.buttons.MS()
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "HiddenMenuRoller rolls 75 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_READY")
+    assert(not window.shown, "default-menu MS opened the window while the setting was disabled")
+    root = buildMenu(owner)
+    root.buttons.OS()
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "HiddenMenuRoller rolls 65 (1-100)")
+    assert(not window.shown, "default-menu OS opened the window while the setting was disabled")
+    clock = clock + EZMasterLootDB.rollSeconds
+    eventFrame.scripts.OnUpdate(eventFrame)
+    SlashCmdList.EZMASTERLOOT("")
+    window.lootTab.scripts.OnClick()
+    assert(window.shown and visibleText("OFF SPEC") and visibleText("ROLL COMPLETE")
+        and rollRow("HiddenMenuRoller") and rollRow("HiddenMenuRoller").score.label == "65",
+        "hidden default-menu roll did not collect, finish, and retain its result")
+    root = buildMenu(owner)
+    root.buttons.MS()
+    assert(window.shown and visibleText("MAIN SPEC") and not rollRow("HiddenMenuRoller"),
+        "disabled auto-opening hid an already open window or stopped roll restart")
+    actionButton("RESET").scripts.OnClick()
+    settings.showOnMenuRollButton.scripts.OnClick()
+    settings.showOnLootButton.scripts.OnClick()
+    window:Hide()
+    root = buildMenu(owner)
+    root.buttons.MS()
+    assert(window.shown and visibleText("MS") and actionButton("RESET"),
+        "enabled default-menu roll did not open the window")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "MenuRoller rolls 75 (1-100)")
+    root = buildMenu(owner)
+    root.buttons.OS()
+    assert(not rollRow("MenuRoller") and visibleText("OFF SPEC") and visibleText("ACTIVE ROLL"),
+        "default menu did not restart the active roll with the selected type")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "MenuRoller rolls 65 (1-100)")
+    clock = clock + EZMasterLootDB.rollSeconds
+    eventFrame.scripts.OnUpdate(eventFrame)
+    root = buildMenu(owner)
+    root.buttons.MS()
+    assert(not rollRow("MenuRoller") and visibleText("MAIN SPEC") and visibleText("ACTIVE ROLL"),
+        "default menu did not restart a completed, undistributed roll")
+    actionButton("RESET").scripts.OnClick()
+    root = buildMenu(owner)
+    root.buttons.OS()
+    assert(visibleText("OS") and actionButton("RESET"), "default menu did not start an OS roll")
+    actionButton("RESET").scripts.OnClick()
+    settings.showOnMenuRollButton.scripts.OnClick()
+    window:Hide()
+    root = buildMenu(owner)
+    root.buttons.BANK()
+    local dialog = window.awardConfirmation
+    assert(window.shown and dialog and dialog.shown and liveAwards == oldAwards,
+        "BANK did not open the window and request award confirmation")
+    dialog.cancel.scripts.OnClick()
+    root.buttons.BANK()
+    dialog.confirm.scripts.OnClick()
+    assert(liveAwards == oldAwards + 1 and EZMasterLootDB.history[1].method == "Bank",
+        "default menu BANK did not use the normal award and history flow")
+    window:Hide()
+    root.buttons.DE()
+    assert(window.shown and dialog.shown and liveAwards == oldAwards + 1,
+        "DE did not open the window and request award confirmation")
+    dialog.confirm.scripts.OnClick()
+    assert(liveAwards == oldAwards + 2 and #EZMasterLootDB.history == 2
+        and EZMasterLootDB.history[1].method == "Disenchant",
+        "default menu DE did not use the normal award and history flow")
+    settings.showOnMenuRollButton.scripts.OnClick()
+    root = buildMenu(owner)
+    root.buttons.BANK()
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CHANGED", 1)
+    dialog.confirm.scripts.OnClick()
+    assert(liveAwards == oldAwards + 2, "changed loot bypassed native menu award confirmation")
+    root = buildMenu(owner)
+    local changed = root.buttons.BANK
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CHANGED", 1)
+    changed()
+    assert(not dialog.shown and liveAwards == oldAwards + 2, "changed loot did not invalidate the menu")
+    root = buildMenu(owner)
+    local stale = root.buttons.BANK
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    stale()
+    assert(not dialog.shown and liveAwards == oldAwards + 2, "stale menu action awarded changed loot")
+    root = buildMenu(owner)
+    LootFrame.selectedSlot = 2
+    root.buttons.BANK()
+    assert(not dialog.shown and liveAwards == oldAwards + 2, "menu action used a different selected slot")
+    LootFrame.selectedSlot = 1
+    root = buildMenu(owner)
+    liveItemLink = "|cffa335ee|Hitem:2:0:0:0|h[Other Item]|h|r"
+    root.buttons.BANK()
+    assert(not dialog.shown and liveAwards == oldAwards + 2, "menu action used a replaced item")
+    liveItemLink = LootFrame.selectedItemLink
+    root = buildMenu(owner)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    root.buttons.BANK()
+    assert(not dialog.shown and liveAwards == oldAwards + 2, "menu action survived a new loot session")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    C_PartyInfo, LootFrame, liveItemLink, liveAwards, clock = oldParty, oldLootFrame, oldLink, oldAwards, oldClock
+    EZMasterLootDB.bankCharacter, EZMasterLootDB.disenchanterCharacter = oldBank, oldDE
+    EZMasterLootDB.history, EZMasterLootDB.confirmAwards = oldHistory, oldConfirm
+end
+do
+    local oldParty, oldClock, oldPlayers = C_PartyInfo, clock, EZMasterLootDB.plusPlayers
+    EZMasterLootDB.plusPlayers = {}
     C_PartyInfo = {GetLootMethod = function() return "master", 0 end}
     window.lootTab.scripts.OnClick()
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
@@ -1769,14 +2648,47 @@ do
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     assert(not window.shown, "window stayed open with the setting disabled")
 
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "ClosedRoller rolls 75 (1-100)")
+    clock = clock + EZMasterLootDB.rollSeconds
+    eventFrame.scripts.OnUpdate(eventFrame)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    assert(not window.shown, "a completed roll kept the window open by default")
+    SlashCmdList.EZMASTERLOOT("")
+    window.lootTab.scripts.OnClick()
+    assert(rollRow("ClosedRoller") and visibleText("ROLL COMPLETE"),
+        "closing the window discarded a completed roll")
+    SlashCmdList.EZMASTERLOOT("clear")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "OS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "IneligibleRoller rolls 55 (1-100)")
+    C_PartyInfo.GetLootMethod = function() return "group", 0 end
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_READY")
+    assert(not window.shown, "ineligible loot kept the window open with a retained roll")
+    SlashCmdList.EZMASTERLOOT("")
+    assert(rollRow("IneligibleRoller"), "ineligible loot discarded the retained roll")
+    SlashCmdList.EZMASTERLOOT("clear")
+    C_PartyInfo.GetLootMethod = function() return "master", 0 end
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
     settings.keepOpenButton.scripts.OnClick()
-    assert(EZMasterLootDB.keepOpenAfterLoot and settings.keepOpenButton.text.label == "ON",
-        "keep-open setting could not be enabled")
+    assert(EZMasterLootDB.keepOpenAfterLoot and settings.keepOpenButton.text.label == "OFF",
+        "automatic closing could not be disabled")
     eventFrame.scripts.OnEvent(eventFrame, "PLAYER_LOGIN")
     assert(EZMasterLootDB.keepOpenAfterLoot, "initialization overwrote the saved keep-open setting")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
     assert(window.shown and lootRow("Live Item"), "eligible loot did not populate the open window")
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "KeptRoller rolls 70 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    assert(window.shown and rollRow("KeptRoller") and not rollButton(rollRow("KeptRoller"), "GIVE"),
+        "keep-open did not preserve the window and detached active roll")
+    clock = clock + EZMasterLootDB.rollSeconds
+    eventFrame.scripts.OnUpdate(eventFrame)
+    assert(window.shown and rollRow("KeptRoller") and visibleText("ROLL COMPLETE"),
+        "keep-open did not preserve the window when the detached roll completed")
+    SlashCmdList.EZMASTERLOOT("clear")
     assert(window.shown and not lootRow("Live Item") and visibleText("No lootable items currently detected. Open a loot window."),
         "closing loot did not keep the window open and clear the old items")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
@@ -1793,15 +2705,92 @@ do
     assert(not window.shown, "closing loot reopened a manually closed window")
     if settings.shown then settings:Hide() end
     window.settingsButton.scripts.OnClick()
-    assert(settings.keepOpenButton.text.label == "ON", "keep-open setting did not persist when reopening settings")
+    assert(settings.keepOpenButton.text.label == "OFF", "automatic closing did not persist when reopening settings")
     settings.keepOpenButton.scripts.OnClick()
-    assert(not EZMasterLootDB.keepOpenAfterLoot and settings.keepOpenButton.text.label == "OFF",
-        "keep-open setting could not be disabled")
+    assert(not EZMasterLootDB.keepOpenAfterLoot and settings.keepOpenButton.text.label == "ON",
+        "automatic closing could not be enabled")
     settings.closeButton.scripts.OnClick()
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     assert(not window.shown, "disabling keep-open did not restore automatic closing")
-    C_PartyInfo = oldParty
+    C_PartyInfo, clock, EZMasterLootDB.plusPlayers = oldParty, oldClock, oldPlayers
+end
+do
+    local original = {party = C_PartyInfo, lootFrame = LootFrame, master = MasterLooterFrame,
+        link = liveItemLink, history = EZMasterLootDB.history, plus = EZMasterLootDB.plusPlayers}
+    local owner = {}
+    liveItemLink = "|cffa335ee|Hitem:19019:0:0:0|h[Live Item]|h|r"
+    C_PartyInfo = {GetLootMethod = function() return "master", 0 end}
+    LootFrame = {selectedLootFrame = owner, selectedSlot = 1, selectedItemLink = liveItemLink}
+    MasterLooterFrame = {}
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    settings.showOnLootButton.scripts.OnClick()
+    assert(not EZMasterLootDB.showOnLoot and settings.showOnLootButton.text.label == "OFF",
+        "automatic loot opening could not be disabled")
+    eventFrame.scripts.OnEvent(eventFrame, "PLAYER_LOGIN")
+    assert(not EZMasterLootDB.showOnLoot, "initialization overwrote the saved show-on-loot setting")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_READY")
+    assert(not window.shown, "loot automatically opened the window while the setting was disabled")
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "HiddenRoller rolls 80 (1-100)")
+    nativeSelectBody = function(id)
+        MasterLooterFrame.slot, MasterLooterFrame.candidateId = LootFrame.selectedSlot, id
+    end
+    nativeGiveBody = function() end
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
+    MasterLooterFrame_SelectLootRecipient(1, "HiddenRoller")
+    MasterLooterFrame_GiveMasterLoot()
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    assert(not window.shown and #EZMasterLootDB.history == 1
+        and EZMasterLootDB.history[1].recipient == "HiddenRoller"
+        and EZMasterLootDB.plusPlayers.hiddenroller.count == 1,
+        "hidden window stopped native award history or +1 tracking")
+    SlashCmdList.EZMASTERLOOT("")
+    window.lootTab.scripts.OnClick()
+    assert(window.shown and lootRow("Live Item"), "manual opening did not show current loot")
+    settings.keepOpenButton.scripts.OnClick()
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    assert(window.shown and not lootRow("Live Item"),
+        "keep-open setting did not preserve a manually opened window")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    assert(window.shown and lootRow("Live Item"), "an already open window did not update for new loot")
+    window.closeButton.scripts.OnClick()
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_READY")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    assert(not window.shown, "disabled auto-opening reopened a manually closed window")
+    settings.keepOpenButton.scripts.OnClick()
+
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    local root = {buttons = {}}
+    function root:CreateDivider() end
+    function root:CreateButton(label, callback)
+        self.buttons[label:match("^|cff%x%x%x%x%x%x(.-)|r$")] = callback
+    end
+    menuModifiers.MENU_GROUP_LOOT(owner, root)
+    root.buttons.OS()
+    assert(window.shown and visibleText("OFF SPEC"),
+        "explicit native menu action did not open the addon with auto-opening disabled")
+    SlashCmdList.EZMASTERLOOT("clear")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    SlashCmdList.EZMASTERLOOT("test")
+    assert(window.shown and visibleText("TEST MODE"), "test mode did not explicitly open the window")
+    SlashCmdList.EZMASTERLOOT("live")
+    if settings.shown then settings:Hide() end
+    EML.ToggleSettings()
+    assert(settings.showOnLootButton.text.label == "OFF", "settings did not restore show-on-loot state")
+    settings.showOnLootButton.scripts.OnClick()
+    assert(EZMasterLootDB.showOnLoot and settings.showOnLootButton.text.label == "ON",
+        "automatic loot opening could not be re-enabled")
+    settings:Hide()
+    window:Hide()
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    assert(window.shown, "re-enabling automatic loot opening did not restore existing behavior")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    nativeSelectBody, nativeGiveBody = nil, nil
+    C_PartyInfo, LootFrame, MasterLooterFrame, liveItemLink =
+        original.party, original.lootFrame, original.master, original.link
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = original.history, original.plus
 end
 do
     local original = {guid = UnitGUID, name = UnitName, exists = UnitExists, secret = issecretvalue,
@@ -1876,12 +2865,22 @@ do
     drops = {}
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Third rolls 90 (1-100)")
-    assert(window.shown and rollRow("Third") and not rollButton(rollRow("First"), "GIVE"),
-        "closing loot lost the roll or allowed an unlinked award")
-    staleGive()
-    assert(#awards == 0, "a stale award button awarded loot after closing the corpse")
+    assert(not window.shown, "closing loot with an active roll did not close the window")
     clock = 5
     eventFrame.scripts.OnUpdate(eventFrame)
+    assert(not window.shown, "the running roll reopened the closed window")
+    assert(named.EZMasterLootActiveRollBar.shown and named.EZMasterLootActiveRollBar.row.shown
+        and named.EZMasterLootActiveRollBar.row.item.label:find("Roll Sword", 1, true)
+        and named.EZMasterLootActiveRollBar.row.timer.label == "5s"
+        and named.EZMasterLootActiveRollBar.row.leader.label == "Lead: Third (90)",
+        "active-roll bar did not track live rolls after looting closed")
+    SlashCmdList.EZMASTERLOOT("")
+    assert(window.shown and rollRow("Third") and not rollButton(rollRow("First"), "GIVE"),
+        "a hidden roll lost entries or allowed an unlinked award")
+    assert(isVisible(rollRow("Third").deleteButton),
+        "unlinked roll entry did not retain its trash control")
+    staleGive()
+    assert(#awards == 0, "a stale award button awarded loot after closing the corpse")
     assert(visibleText("ACTIVE ROLL - 5s"), "the roll timer stopped while loot was closed")
 
     drops = {{name = "Roll Sword", link = sword, source = "corpse-B"}}
@@ -1902,6 +2901,7 @@ do
     clock = 10
     eventFrame.scripts.OnUpdate(eventFrame)
     assert(visibleText("ROLL COMPLETE") and rollRow("Third"), "reopened roll did not finish normally")
+    assert(not named.EZMasterLootActiveRollBar.row.shown, "finished live roll remained on the active-roll bar")
     rollButton(rollRow("Third"), "GIVE").scripts.OnClick()
     assert(#awards == 1 and awards[1].slot == 2 and awards[1].index == 1,
         "reattached roll did not award the verified current slot")
@@ -1983,9 +2983,6 @@ do
         "starting another roll interrupted the current timer")
     clock = 105
     eventFrame.scripts.OnUpdate(eventFrame)
-    EML.StartRoll(1, "OS")
-    assert(rollRow("Alpha") and not visibleText("ACTIVE ROLL"),
-        "rerolling the same item replaced its retained result")
     EML.StartRoll(2, "OS")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Beta rolls 90 (1-100)")
     assert(rollRow("Alpha") and rollRow("Beta") and visibleText("ROLL COMPLETE") and visibleText("ACTIVE ROLL"),
@@ -2038,8 +3035,8 @@ do
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
 
     drops = {
-        {name = "Roll Sword", link = sword, source = "corpse-G"},
-        {name = "Roll Sword", link = sword, source = "corpse-G"},
+        {name = "Roll Sword", link = sword},
+        {name = "Roll Sword", link = sword},
     }
     clock = 300
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
@@ -2086,6 +3083,470 @@ do
     GiveMasterLoot, GetMasterLootCandidate = original.give, original.candidates
     EZMasterLootDB.confirmAwards, EZMasterLootDB.history, EZMasterLootDB.plusPlayers = original.confirm, original.history, original.plus
     clock, EZMasterLootDB.rollSeconds = original.clock, original.seconds
+end
+
+do
+    local oldHistory, oldConfirm, oldClock = EZMasterLootDB.history, EZMasterLootDB.confirmAwards, clock
+    EZMasterLootDB.history, EZMasterLootDB.confirmAwards, clock = {}, false, 1000
+    SlashCmdList.EZMASTERLOOT("test")
+    window.lootTab.scripts.OnClick()
+    local function coreCount()
+        local count = 0
+        for _, frame in ipairs(frames) do
+            if frame.kind == "Button" and frame.selection and isVisible(frame)
+                and frame.text.label:find("Fiery Core", 1, true) then count = count + 1 end
+        end
+        return count
+    end
+    assert(coreCount() == 2, "test mode did not provide two identical drops")
+    EML.StartRoll(-3, "MS")
+    clock = clock + EZMasterLootDB.rollSeconds
+    eventFrame.scripts.OnUpdate(eventFrame)
+    EML.StartRoll(-4, "OS")
+    assert(coreCount() == 2 and #EZMasterLootDB.history == 0 and visibleText("OFF SPEC")
+        and visibleText("ACTIVE ROLL"), "test mode could not restart an undistributed completed roll")
+    SlashCmdList.EZMASTERLOOT("clear")
+    EML.StartRoll(-3, "MS")
+    clock = clock + EZMasterLootDB.rollSeconds
+    eventFrame.scripts.OnUpdate(eventFrame)
+    local staleGive = rollButton(rollRow("TestPlayerA"), "GIVE").scripts.OnClick
+    staleGive()
+    assert(coreCount() == 1 and #EZMasterLootDB.history == 1 and rollRow("TestPlayerB")
+        and rollButton(rollRow("TestPlayerA"), "WON") and rollButton(rollRow("TestPlayerB"), "GIVE")
+        and visibleText("NEXT:"),
+        "first simulated award did not retain the roll and mark its winner")
+    staleGive()
+    assert(coreCount() == 1 and #EZMasterLootDB.history == 1,
+        "stale simulated award distributed the same copy twice")
+    rollButton(rollRow("TestPlayerB"), "GIVE").scripts.OnClick()
+    assert(coreCount() == 0 and not rollRow("TestPlayerA") and #EZMasterLootDB.history == 2
+        and EZMasterLootDB.history[1].recipient == "TestPlayerB"
+        and EZMasterLootDB.history[2].recipient == "TestPlayerA"
+        and #EZMasterLootDB.history[1].rollHistory.entries == 4,
+        "second simulated award did not clear the roll or preserve history")
+    window.plusTab.scripts.OnClick()
+    assert(statusRow("TestPlayerA").plus.label == "+1" and statusRow("TestPlayerB").plus.label == "+1",
+        "simulated duplicate MS awards did not update both standings")
+    SlashCmdList.EZMASTERLOOT("live")
+    EZMasterLootDB.history, EZMasterLootDB.confirmAwards, clock = oldHistory, oldConfirm, oldClock
+end
+
+do
+    local original = {count = GetNumLootItems, info = GetLootSlotInfo, link = GetLootSlotLink,
+        source = GetLootSourceInfo, party = C_PartyInfo, unit = UnitIsUnit, give = GiveMasterLoot,
+        candidates = GetMasterLootCandidate, lootFrame = LootFrame, master = MasterLooterFrame,
+        history = EZMasterLootDB.history, plus = EZMasterLootDB.plusPlayers,
+        confirm = EZMasterLootDB.confirmAwards, seconds = EZMasterLootDB.rollSeconds, clock = clock}
+    local link = "|cffa335ee|Hitem:5100:0:0:0|h[Duplicate Sword]|h|r"
+    local drops, candidate, awards = {}, "First", {}
+    local function resetDrops(firstSource, secondSource)
+        drops = {
+            {name = "Duplicate Sword", link = link, source = firstSource},
+            {name = "Duplicate Sword", link = link, source = secondSource},
+        }
+    end
+    GetNumLootItems = function() return #drops end
+    GetLootSlotInfo = function(slot) return "test-icon", drops[slot].name, nil, nil, 3 end
+    GetLootSlotLink = function(slot) return drops[slot] and drops[slot].link end
+    GetLootSourceInfo = function(slot) return drops[slot].source, 1 end
+    GetMasterLootCandidate = function(_, index) if index == 1 then return candidate end end
+    GiveMasterLoot = function(slot, index) awards[#awards + 1] = {slot = slot, index = index} end
+    C_PartyInfo = {GetLootMethod = function() return "master", 0 end}
+    UnitIsUnit = function() return true end
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    EZMasterLootDB.confirmAwards, EZMasterLootDB.rollSeconds, clock = false, 5, 2000
+    resetDrops("duplicate-corpse", "duplicate-corpse")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    window.lootTab.scripts.OnClick()
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "OldRoller rolls 65 (1-100)")
+    local staleRestartGive = rollButton(rollRow("OldRoller"), "GIVE").scripts.OnClick
+    clock = clock + 2
+    local restartButton = itemButtons(lootRow("Duplicate Sword"))[2]
+    restartButton.scripts.OnEnter(restartButton)
+    assert(restartButton.alpha == 1 and GameTooltip.label:find("Restart the current roll", 1, true),
+        "the active roll's restart action appeared unavailable")
+    restartButton.scripts.OnLeave()
+    itemButtons(lootRow("Duplicate Sword"))[2].scripts.OnClick()
+    assert(not rollRow("OldRoller") and visibleText("OFF SPEC") and visibleText("ACTIVE ROLL - 5s"),
+        "restarting through the addon did not clear entries, switch type, and reset the timer")
+    staleRestartGive()
+    assert(#awards == 0 and #EZMasterLootDB.history == 0, "a stale award survived a roll restart")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "OldRoller rolls 70 (1-100)")
+    assert(rollRow("OldRoller") and rollRow("OldRoller").score.label == "70",
+        "a player could not roll again after a restart")
+    EML.StartRoll(2, "MS")
+    assert(not rollRow("OldRoller") and visibleText("MAIN SPEC") and visibleText("ACTIVE ROLL - 5s"),
+        "restarting through a verified matching copy did not restart the shared roll")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "CompletedRoller rolls 90 (1-100)")
+    clock = clock + 5
+    eventFrame.scripts.OnUpdate(eventFrame)
+    local staleCompletedGive = rollButton(rollRow("CompletedRoller"), "GIVE").scripts.OnClick
+    local secondItem
+    for _, frame in ipairs(frames) do
+        if frame.kind == "Button" and frame.selection and frame.selection.shown and isVisible(frame)
+            and frame.text.label:find("Duplicate Sword", 1, true) then secondItem = frame; break end
+    end
+    local completedButton = itemButtons(secondItem)[2]
+    completedButton.scripts.OnEnter(completedButton)
+    assert(completedButton.alpha == 1 and GameTooltip.label:find("Restart the completed roll", 1, true),
+        "completed undistributed roll did not offer restart")
+    completedButton.scripts.OnLeave()
+    completedButton.scripts.OnClick()
+    assert(not rollRow("CompletedRoller") and visibleText("OFF SPEC") and visibleText("ACTIVE ROLL - 5s"),
+        "completed undistributed roll was not restarted through the addon")
+    staleCompletedGive()
+    assert(#awards == 0 and #EZMasterLootDB.history == 0, "completed roll's stale award survived restart")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "BoundaryRoller rolls 75 (1-100)")
+    clock = clock + 5
+    EML.StartRoll(1, "MS")
+    assert(not rollRow("BoundaryRoller") and visibleText("MAIN SPEC") and visibleText("ACTIVE ROLL - 5s"),
+        "a completed shared roll did not restart from its other verified copy at the deadline")
+    SlashCmdList.EZMASTERLOOT("clear")
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
+    clock = clock + 5
+    eventFrame.scripts.OnUpdate(eventFrame)
+    local firstGive = rollButton(rollRow("First"), "GIVE").scripts.OnClick
+    firstGive()
+    EML.StartRoll(1, "OS")
+    candidate = "Second"
+    rollRow("Second").deleteButton.scripts.OnClick()
+    rollButton(rollRow("Second"), "GIVE").scripts.OnClick()
+    assert(rollRow("First") and rollRow("Second") and visibleText("ROLL COMPLETE")
+        and #awards == 1 and #EZMasterLootDB.history == 0
+        and EZMasterLootDB.plusPlayers.first.count == 0,
+        "an unconfirmed addon award was restarted, changed records, or allowed a second request")
+    table.remove(drops, 1)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    assert(#EZMasterLootDB.history == 1 and EZMasterLootDB.history[1].recipient == "First"
+        and EZMasterLootDB.plusPlayers.first.count == 1 and rollButton(rollRow("First"), "WON")
+        and rollButton(rollRow("Second"), "GIVE"),
+        "first addon award did not retain the remaining copy and confirmed winner")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    assert(rollButton(rollRow("First"), "WON") and rollButton(rollRow("Second"), "GIVE"),
+        "the verified remaining copy did not reconnect after reopening the corpse")
+    firstGive()
+    assert(#awards == 1, "stale addon award was accepted after slot compaction")
+    rollButton(rollRow("Second"), "GIVE").scripts.OnClick()
+    table.remove(drops, 1)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    assert(#awards == 2 and awards[2].slot == 1 and #EZMasterLootDB.history == 2
+        and EZMasterLootDB.history[1].recipient == "Second"
+        and EZMasterLootDB.history[1].method == "MS" and EZMasterLootDB.history[1].roll == 80
+        and #EZMasterLootDB.history[1].rollHistory.entries == 2
+        and EZMasterLootDB.plusPlayers.second.count == 1 and not rollRow("First"),
+        "second addon award did not use the compacted slot, update standings, or clear the roll")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
+    local owner, synchronous, immediate = {}, false, false
+    LootFrame = {selectedLootFrame = owner, selectedSlot = 2, selectedItemLink = link}
+    MasterLooterFrame = {}
+    nativeSelectBody = function(id)
+        MasterLooterFrame.slot, MasterLooterFrame.candidateId = LootFrame.selectedSlot, id
+        if immediate then MasterLooterFrame_GiveMasterLoot() end
+    end
+    nativeGiveBody = function()
+        if synchronous then
+            local slot = MasterLooterFrame.slot
+            table.remove(drops, slot)
+            eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", slot)
+        end
+    end
+    resetDrops("native-corpse", "native-corpse")
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
+    clock = clock + 5
+    eventFrame.scripts.OnUpdate(eventFrame)
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 2)
+    MasterLooterFrame_SelectLootRecipient(1, "Second")
+    drops[2].source = "different-native-corpse"
+    MasterLooterFrame_GiveMasterLoot()
+    assert(#EZMasterLootDB.history == 0 and EZMasterLootDB.plusPlayers.second.count == 0,
+        "a native selection with a changed source was credited to the tracked roll")
+    drops[2].source = "native-corpse"
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 2)
+    MasterLooterFrame_SelectLootRecipient(1, "Second")
+    MasterLooterFrame_GiveMasterLoot()
+    assert(#EZMasterLootDB.history == 0, "unconfirmed native duplicate award entered history")
+    table.remove(drops, 2)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 2)
+    assert(#EZMasterLootDB.history == 1 and EZMasterLootDB.history[1].recipient == "Second"
+        and EZMasterLootDB.history[1].method == "MS" and EZMasterLootDB.history[1].roll == 80
+        and EZMasterLootDB.plusPlayers.second.count == 1 and rollButton(rollRow("Second"), "WON")
+        and rollButton(rollRow("First"), "GIVE"),
+        "native assignment of the other copy did not retain and credit the shared roll")
+    synchronous, immediate = true, true
+    LootFrame.selectedSlot = 1
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
+    MasterLooterFrame_SelectLootRecipient(1, "First")
+    assert(#EZMasterLootDB.history == 2 and EZMasterLootDB.history[1].recipient == "First"
+        and EZMasterLootDB.history[1].method == "MS" and EZMasterLootDB.plusPlayers.first.count == 1
+        and #EZMasterLootDB.history[1].rollHistory.entries == 2 and not rollRow("Second"),
+        "synchronous native duplicate award lost its history, standings, or roll cleanup")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
+    resetDrops("mixed-corpse", "mixed-corpse")
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    LootFrame.selectedSlot = 2
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 2)
+    MasterLooterFrame_SelectLootRecipient(1, "First")
+    assert(#EZMasterLootDB.history == 1 and EZMasterLootDB.history[1].recipient == "First"
+        and EZMasterLootDB.plusPlayers.first.count == 1 and rollButton(rollRow("First"), "WON")
+        and rollButton(rollRow("Second"), "GIVE"),
+        "synchronous native first award lost the remaining roll or winner")
+    candidate = "Second"
+    rollButton(rollRow("Second"), "GIVE").scripts.OnClick()
+    table.remove(drops, 1)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    assert(#EZMasterLootDB.history == 2 and EZMasterLootDB.history[1].recipient == "Second"
+        and EZMasterLootDB.plusPlayers.second.count == 1 and not rollRow("First"),
+        "an addon award did not complete a roll started with a native assignment")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
+    resetDrops("bank-corpse", "bank-corpse")
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    local oldBank = EZMasterLootDB.bankCharacter
+    EZMasterLootDB.bankCharacter, candidate = "First", "First"
+    GiveMasterLoot = function(slot)
+        table.remove(drops, slot)
+        eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", slot)
+    end
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
+    local rows = {}
+    for _, frame in ipairs(frames) do
+        if frame.kind == "Button" and frame.selection and isVisible(frame)
+            and frame.text.label:find("Duplicate Sword", 1, true) then rows[#rows + 1] = frame end
+    end
+    table.sort(rows, function(a, b) return a.point[3] > b.point[3] end)
+    rows[2].scripts.OnClick(rows[2], "LeftButton")
+    itemButtons(rows[2])[3].scripts.OnClick()
+    assert(#EZMasterLootDB.history == 1 and EZMasterLootDB.history[1].item == link
+        and EZMasterLootDB.history[1].method == "Bank" and rollButton(rollRow("First"), "WON")
+        and rollButton(rollRow("Second"), "GIVE"),
+        "synchronous bank assignment lost its item, winner, or remaining roll")
+    candidate = "Second"
+    rollButton(rollRow("Second"), "GIVE").scripts.OnClick()
+    assert(#EZMasterLootDB.history == 2 and EZMasterLootDB.history[1].method == "MS"
+        and EZMasterLootDB.plusPlayers.first.count == 0 and EZMasterLootDB.plusPlayers.second.count == 1
+        and not rollRow("First"),
+        "addon award did not complete the roll after a banked duplicate")
+    EZMasterLootDB.bankCharacter = oldBank
+    GiveMasterLoot = function(slot, index) awards[#awards + 1] = {slot = slot, index = index} end
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
+    resetDrops("restart-corpse", "restart-corpse")
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    candidate = "First"
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
+    rollButton(rollRow("First"), "GIVE").scripts.OnClick()
+    EML.StartRoll(1, "OS")
+    assert(rollRow("First") and rollRow("Second") and visibleText("MAIN SPEC"),
+        "restarting a roll discarded an unconfirmed award")
+    table.remove(drops, 1)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    EML.StartRoll(1, "OS")
+    assert(not rollRow("First") and not rollRow("Second") and visibleText("OFF SPEC"),
+        "restarting after the first award did not clear old roll entries")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 99 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 70 (1-100)")
+    assert(not rollRow("First") and rollRow("Second") and EZMasterLootDB.plusPlayers.first.count == 1,
+        "restarting allowed a previous winner to receive another copy or changed standings")
+    clock = clock + 5
+    eventFrame.scripts.OnUpdate(eventFrame)
+    EML.StartRoll(1, "MS")
+    assert(rollRow("Second") and visibleText("OFF SPEC") and visibleText("ROLL COMPLETE")
+        and EZMasterLootDB.plusPlayers.first.count == 1,
+        "a completed roll restarted after a copy was distributed")
+    SlashCmdList.EZMASTERLOOT("clear")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
+    synchronous, immediate = false, false
+    resetDrops("corpse-one", "corpse-two")
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    LootFrame.selectedSlot = 2
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 2)
+    MasterLooterFrame_SelectLootRecipient(1, "First")
+    MasterLooterFrame_GiveMasterLoot()
+    table.remove(drops, 2)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 2)
+    assert(EZMasterLootDB.history[1].method == "Assigned" and EZMasterLootDB.plusPlayers.first.count == 0
+        and rollButton(rollRow("First"), "GIVE"),
+        "a matching item from another corpse was linked to the tracked roll")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    SlashCmdList.EZMASTERLOOT("clear")
+
+    resetDrops(nil, nil)
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    candidate = "First"
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "OS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
+    rollButton(rollRow("First"), "GIVE").scripts.OnClick()
+    table.remove(drops, 1)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    assert(rollRow("Second") and not rollButton(rollRow("Second"), "GIVE"),
+        "a duplicate with an unknown source was automatically attached")
+    lootRow("Duplicate Sword").scripts.OnClick(lootRow("Duplicate Sword"), "LeftButton")
+    actionButton("ATTACH ROLL").scripts.OnClick()
+    actionButton("CONFIRM ATTACH").scripts.OnClick()
+    assert(rollButton(rollRow("First"), "WON") and rollButton(rollRow("Second"), "GIVE"),
+        "manually attaching an uncertain copy lost the first winner")
+    candidate = "Second"
+    rollButton(rollRow("Second"), "GIVE").scripts.OnClick()
+    table.remove(drops, 1)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    assert(#EZMasterLootDB.history == 2 and EZMasterLootDB.history[1].method == "OS"
+        and EZMasterLootDB.plusPlayers.first.count == 0 and EZMasterLootDB.plusPlayers.second.count == 0,
+        "OS duplicate awards changed standings or failed to save history")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
+    resetDrops("os-corpse", "os-corpse")
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    LootFrame.selectedSlot = 2
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "OS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
+    clock = clock + 5
+    eventFrame.scripts.OnUpdate(eventFrame)
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 2)
+    MasterLooterFrame_SelectLootRecipient(1, "Outsider")
+    MasterLooterFrame_GiveMasterLoot()
+    EML.StartRoll(1, "MS")
+    assert(rollRow("First") and visibleText("OFF SPEC") and visibleText("ROLL COMPLETE")
+        and #EZMasterLootDB.history == 0, "a completed roll restarted during a pending native assignment")
+    table.remove(drops, 2)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 2)
+    assert(EZMasterLootDB.history[1].method == "Assigned" and not EZMasterLootDB.plusPlayers.outsider
+        and rollButton(rollRow("First"), "GIVE"),
+        "native assignment to a nonparticipant was mislabeled or removed the remaining roll")
+    EML.StartRoll(1, "MS")
+    assert(rollRow("First") and visibleText("OFF SPEC") and visibleText("ROLL COMPLETE"),
+        "a completed roll restarted after a native assignment to a nonparticipant")
+    LootFrame.selectedSlot, synchronous, immediate = 1, true, true
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
+    MasterLooterFrame_SelectLootRecipient(1, "First")
+    assert(#EZMasterLootDB.history == 2 and EZMasterLootDB.history[1].method == "OS"
+        and EZMasterLootDB.plusPlayers.first.count == 0 and not rollRow("Second"),
+        "native OS assignment changed standings or failed to finish the duplicate roll")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    synchronous, immediate = false, false
+
+    resetDrops(nil, nil)
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    LootFrame.selectedSlot = 2
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "OS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    clock = clock + 5
+    eventFrame.scripts.OnUpdate(eventFrame)
+    eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 2)
+    MasterLooterFrame_SelectLootRecipient(1, "Outsider")
+    MasterLooterFrame_GiveMasterLoot()
+    table.remove(drops, 2)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 2)
+    EML.StartRoll(1, "MS")
+    assert(rollRow("First") and visibleText("OFF SPEC") and visibleText("ROLL COMPLETE")
+        and EZMasterLootDB.history[1].method == "Assigned",
+        "an ambiguous duplicate assignment incorrectly allowed a completed roll to restart")
+    SlashCmdList.EZMASTERLOOT("clear")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
+    resetDrops("failure-corpse", "failure-corpse")
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    candidate = "First"
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
+    drops[1].source = "different-failure-corpse"
+    local priorAwards = #awards
+    rollButton(rollRow("First"), "GIVE").scripts.OnClick()
+    assert(#awards == priorAwards and #EZMasterLootDB.history == 0,
+        "an addon award used a loot slot whose source changed")
+    drops[1].source = "failure-corpse"
+    EZMasterLootDB.confirmAwards = true
+    rollButton(rollRow("First"), "GIVE").scripts.OnClick()
+    window.awardConfirmation.cancel.scripts.OnClick()
+    assert(#EZMasterLootDB.history == 0 and #drops == 2 and rollButton(rollRow("First"), "GIVE"),
+        "canceling a duplicate award changed the roll or history")
+    EZMasterLootDB.confirmAwards = false
+    GiveMasterLoot = function() error("blocked duplicate") end
+    rollButton(rollRow("First"), "GIVE").scripts.OnClick()
+    assert(#EZMasterLootDB.history == 0 and rollButton(rollRow("First"), "GIVE"),
+        "a failed duplicate award changed history or marked the recipient")
+    GiveMasterLoot = function(slot, index) awards[#awards + 1] = {slot = slot, index = index} end
+    rollButton(rollRow("First"), "GIVE").scripts.OnClick()
+    clock = clock + 11
+    eventFrame.scripts.OnUpdate(eventFrame)
+    assert(#EZMasterLootDB.history == 0 and EZMasterLootDB.plusPlayers.first.count == 0
+        and rollRow("First") and not rollButton(rollRow("First"), "GIVE"),
+        "timed-out duplicate award changed records or remained linked without verification")
+    SlashCmdList.EZMASTERLOOT("clear")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
+    resetDrops("shift-corpse", "shift-corpse")
+    table.insert(drops, 1, {name = "Other Item", link = "|Hitem:5200|h[Other Item]|h", source = "shift-corpse"})
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(2, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    rollButton(rollRow("First"), "GIVE").scripts.OnClick()
+    table.remove(drops, 1)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 2)
+    assert(#EZMasterLootDB.history == 0 and EZMasterLootDB.plusPlayers.first.count == 0
+        and rollRow("First") and not rollButton(rollRow("First"), "GIVE"),
+        "a shifted pending slot was misattributed or kept linked without verification")
+    SlashCmdList.EZMASTERLOOT("clear")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
+    resetDrops(nil, nil)
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    EML.StartRoll(1, "MS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    clock = clock + 5
+    eventFrame.scripts.OnUpdate(eventFrame)
+    EML.StartRoll(2, "OS")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
+    candidate = "First"
+    rollButton(rollRow("First"), "GIVE").scripts.OnClick()
+    table.remove(drops, 1)
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
+    assert(not rollRow("First") and rollRow("Second") and not rollButton(rollRow("Second"), "GIVE"),
+        "compaction merged separately started duplicate rolls")
+    SlashCmdList.EZMASTERLOOT("clear")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
+    nativeSelectBody, nativeGiveBody = nil, nil
+    GetNumLootItems, GetLootSlotInfo, GetLootSlotLink = original.count, original.info, original.link
+    GetLootSourceInfo, C_PartyInfo, UnitIsUnit = original.source, original.party, original.unit
+    GiveMasterLoot, GetMasterLootCandidate = original.give, original.candidates
+    LootFrame, MasterLooterFrame = original.lootFrame, original.master
+    EZMasterLootDB.history, EZMasterLootDB.plusPlayers = original.history, original.plus
+    EZMasterLootDB.confirmAwards, EZMasterLootDB.rollSeconds, clock = original.confirm, original.seconds, original.clock
 end
 SlashCmdList.EZMASTERLOOT("test")
 named.EZMasterLootFrame.lootTab.scripts.OnClick()
@@ -2151,11 +3612,13 @@ local liveRow = rollRow("LivePlayer")
 local resetLabel = visibleText("RESET")
 assert(resetLabel and resetLabel.label == "RESET", "reset button is missing")
 local resetButton = resetLabel.parent
-local removeColor = rollButton(liveRow, "X").text.textColor
+liveRow.deleteButton.scripts.OnEnter(liveRow.deleteButton)
+local removeColor = liveRow.deleteButton.icon.vertexColor
 for channel = 1, 3 do
     assert(resetLabel.textColor[channel] == removeColor[channel]
         and resetButton.background.color[channel] > 0, "reset button is not styled like a destructive action")
 end
+liveRow.deleteButton.scripts.OnLeave(liveRow.deleteButton)
 resetButton.scripts.OnEnter(resetButton)
 assert(GameTooltip.label == "End this roll and clear its entries", "reset tooltip is missing")
 resetButton.scripts.OnClick()
@@ -2169,7 +3632,7 @@ eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 65 (
 liveRow = rollRow("LivePlayer")
 assert(liveRow and liveRow.score.label == "65", "a new first roll was not accepted after reset")
 local staleDirectAward = rollButton(liveRow, "GIVE").scripts.OnClick
-local staleDirectRemove = rollButton(liveRow, "X").scripts.OnClick
+local staleDirectRemove = liveRow.deleteButton.scripts.OnClick
 actionButton("RESET").scripts.OnClick()
 EML.StartRoll(1, "OS")
 staleDirectAward()
@@ -2240,6 +3703,7 @@ clock = 11
 eventFrame.scripts.OnUpdate(eventFrame)
 eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
 assert(EZMasterLootDB.plusPlayers.timeoutplayer.count == 0, "timed-out award added +1")
+SlashCmdList.EZMASTERLOOT("clear")
 do
     local oldSecret, restricted = issecretvalue, {}
     issecretvalue = function(value) return value == restricted end
@@ -2341,12 +3805,11 @@ do
 
     candidateName = "LivePlayer"
     rollButton(rollRow("LivePlayer"), "GIVE").scripts.OnClick()
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
     assert(EZMasterLootDB.plusPlayers.liveplayer.count == 2 and not EZMasterLootDB.plusPlayers.disablednew
         and EZMasterLootDB.history[1].rollHistory.plusEnabled == false
         and EZMasterLootDB.history[1].rollHistory.entries[1].plus == nil,
         "disabled MS award changed +1 records or saved +1 values")
-    eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
-    assert(EZMasterLootDB.plusPlayers.liveplayer.count == 2, "disabled award added +1 on slot clear")
     window.historyTab.scripts.OnClick()
     historyPlayerRow("LivePlayer").scripts.OnClick(historyPlayerRow("LivePlayer"), "LeftButton")
     lootRow("Live Item").scripts.OnClick(lootRow("Live Item"), "LeftButton")
@@ -2425,6 +3888,10 @@ assert(statusButtons[1].text.textColor[2] > statusButtons[1].text.textColor[1]
 assert(statusButtons[2].point[4] - statusButtons[1].point[4] - statusButtons[1].width
     == statusButtons[3].point[4] - statusButtons[2].point[4] - statusButtons[2].width,
     "status controls are not evenly spaced")
+assert(challengerRow.deleteButton and challengerRow.deleteButton.icon.texture:find("media\\trash.tga", 1, true)
+    and statusButtons[3].point[4] + statusButtons[3].width
+        <= challengerRow.width + challengerRow.deleteButton.point[4] - challengerRow.deleteButton.width,
+    "standings trash icon is missing or overlaps the controls")
 local statusFrameCount = #frames
 for i = 1, 5 do EML.Refresh() end
 assert(#frames == statusFrameCount, "status refresh allocated additional UI objects")
@@ -2463,6 +3930,14 @@ window.lootTab.scripts.OnClick()
 assert(rollRow("Fresh").text.label:find("^1%.") and rollRow("Challenger").text.label:find("^2%."),
     "manual +1 did not update MS roll priority")
 window.plusTab.scripts.OnClick()
+local challengerStanding = EZMasterLootDB.plusPlayers.challenger
+statusRow("Challenger").deleteButton.scripts.OnClick()
+actionButton("DELETE").scripts.OnClick()
+window.lootTab.scripts.OnClick()
+assert(not EZMasterLootDB.plusPlayers.challenger and rollRow("Challenger").plus.label == "+0"
+    and rollRow("Challenger").text.label:find("^1%."), "deletion did not update active MS roll priority")
+EZMasterLootDB.plusPlayers.challenger = challengerStanding
+window.plusTab.scripts.OnClick()
 rollButton(statusRow("Challenger"), "-").scripts.OnClick()
 window.lootTab.scripts.OnClick()
 assert(rollRow("Challenger").text.label:find("^1%."), "decrement did not update MS roll priority")
@@ -2484,6 +3959,61 @@ assert(actionButton("CONFIRM") and statusRow("LivePlayer") and EZMasterLootDB.pl
 actionButton("CANCEL").scripts.OnClick()
 assert(actionButton("CLEAR ALL") and EZMasterLootDB.plusPlayers.liveplayer.count == 2,
     "canceling clear all removed player records")
+
+do
+    local players, history = EZMasterLootDB.plusPlayers, EZMasterLootDB.history
+    local historyCount = #history
+    local selected = {name = "DeleteMe", count = 3}
+    local other = {name = "KeepMe", count = 2}
+    players.deleteme, players.keepme = selected, other
+    EML.Refresh()
+    statusRow("DeleteMe").deleteButton.scripts.OnClick()
+    assert(actionButton("DELETE") and visibleText("Loot history is kept") and players.deleteme == selected,
+        "standings deletion did not request confirmation")
+    local staleDelete = actionButton("DELETE").scripts.OnClick
+    actionButton("CANCEL").scripts.OnClick()
+    staleDelete()
+    assert(players.deleteme == selected and players.keepme == other, "canceled deletion removed a player")
+    statusRow("DeleteMe").deleteButton.scripts.OnClick()
+    actionButton("CLEAR ALL").scripts.OnClick()
+    assert(actionButton("CONFIRM") and not actionButton("DELETE"), "clear-all did not cancel player deletion")
+    statusRow("DeleteMe").deleteButton.scripts.OnClick()
+    assert(actionButton("DELETE") and actionButton("CLEAR ALL") and not actionButton("CONFIRM"),
+        "player deletion did not cancel clear-all confirmation")
+    staleDelete = actionButton("DELETE").scripts.OnClick
+    rollButton(statusRow("DeleteMe"), "+").scripts.OnClick()
+    staleDelete()
+    assert(players.deleteme == selected and selected.count == 4, "stale deletion removed a changed record")
+    statusRow("DeleteMe").deleteButton.scripts.OnClick()
+    staleDelete = actionButton("DELETE").scripts.OnClick
+    local replacement = {name = "DeleteMe", count = 5}
+    players.deleteme = replacement
+    staleDelete()
+    assert(players.deleteme == replacement, "stale deletion removed a replacement record")
+    EML.Refresh()
+    statusRow("DeleteMe").deleteButton.scripts.OnClick()
+    staleDelete = actionButton("DELETE").scripts.OnClick
+    window.historyTab.scripts.OnClick()
+    staleDelete()
+    window.plusTab.scripts.OnClick()
+    assert(players.deleteme == replacement and not actionButton("DELETE"),
+        "leaving standings did not cancel deletion")
+    statusRow("DeleteMe").deleteButton.scripts.OnClick()
+    staleDelete = actionButton("DELETE").scripts.OnClick
+    window:Hide()
+    staleDelete()
+    window:Show()
+    EML.Refresh()
+    assert(players.deleteme == replacement and not actionButton("DELETE"),
+        "hiding the window did not cancel deletion")
+    statusRow("DeleteMe").deleteButton.scripts.OnClick()
+    actionButton("DELETE").scripts.OnClick()
+    assert(not players.deleteme and not statusRow("DeleteMe") and players.keepme == other
+        and EZMasterLootDB.history == history and #history == historyCount,
+        "deletion changed another standing or loot history")
+    players.keepme = nil
+    EML.Refresh()
+end
 
 do
     local oldRaid, oldGroup, oldLeader, oldAssistant = IsInRaid, IsInGroup, UnitIsGroupLeader, UnitIsGroupAssistant
@@ -2557,12 +4087,8 @@ do
         "MS timer did not announce the correct winner, reject late rolls, or avoid awarding automatically")
     assert(winnerGlow.shown and winnerGlow.animation.playCount == previousPlays + 1,
         "unique winner did not receive a brief animated highlight")
-    settings.motionButton.scripts.OnClick()
-    assert(not EZMasterLootDB.visualMotion and not winnerGlow.shown and not winnerGlow.animation.playing,
-        "disabling motion did not stop the winner highlight")
     EML.Refresh()
     assert(winnerGlow.animation.playCount == previousPlays + 1, "winner highlight replayed on refresh")
-    settings.motionButton.scripts.OnClick()
     EZMasterLootDB.plusPlayers.fresh.count = 999
     EML.Refresh()
     assert(rollRow("Fresh").text.label:find("^1%.") and rollRow("Fresh").plus.label == "+1",
@@ -2620,7 +4146,7 @@ do
     start("OS", 200)
     roll("LivePlayer", 100)
     roll("Fresh", 1)
-    settings.motionButton.scripts.OnClick()
+    EZMasterLootDB.visualMotion = false
     local mutedGlow = rollRow("LivePlayer").winnerGlow
     local mutedPlays = mutedGlow.animation.playCount or 0
     clock = 204
@@ -2628,9 +4154,8 @@ do
     assert(lastChat().channel == "RAID_WARNING"
         and lastChat().message:find("LivePlayer wins with a roll of 100", 1, true),
         "OS winner incorrectly used +1 priority")
-    assert(not mutedGlow.shown and (mutedGlow.animation.playCount or 0) == mutedPlays,
-        "winner animation played while motion was disabled")
-    settings.motionButton.scripts.OnClick()
+    assert(mutedGlow.shown and mutedGlow.animation.playCount == mutedPlays + 1,
+        "legacy disabled motion preference prevented the winner animation")
     start("OS", 300)
     roll("LivePlayer", 77)
     roll("Fresh", 77)
@@ -2833,7 +4358,7 @@ do
     assert(#EZMasterLootDB.history == 1, "canceling the reused confirmation awarded loot")
     EML.StartRoll(-1, "MS")
     rollButton(rollRow("TestPlayerA"), "GIVE").scripts.OnClick()
-    rollButton(rollRow("TestPlayerA"), "X").scripts.OnClick()
+    rollRow("TestPlayerA").deleteButton.scripts.OnClick()
     dialog.confirm.scripts.OnClick()
     assert(#EZMasterLootDB.history == 1, "removed roll entry was awarded after confirmation")
     itemButtons(lootRow("Thunderfury"))[3].scripts.OnClick()
@@ -2888,8 +4413,21 @@ do
         and #snapshot.entries == 4 and snapshot.entries[1].name == "TestPlayerB"
         and snapshot.entries[4].name == "TestPlayerA" and snapshot.entries[4].plus == 1,
         "completed roll did not preserve the frozen order and +1 values")
+    local livePlayers = EZMasterLootDB.plusPlayers
+    local livePlayer = livePlayers.testplayera
+    window.plusTab.scripts.OnClick()
+    statusRow("TestPlayerA").deleteButton.scripts.OnClick()
+    actionButton("DELETE").scripts.OnClick()
+    assert(not statusRow("TestPlayerA") and EZMasterLootDB.plusPlayers == livePlayers
+        and livePlayers.testplayera == livePlayer and EZMasterLootDB.history[1] == finishedAward,
+        "test-mode deletion changed live standings or history")
+    statusRow("TestPlayerB").deleteButton.scripts.OnClick()
+    local staleTestDelete = actionButton("DELETE").scripts.OnClick
     EZMasterLootDB.history, EZMasterLootDB.rollSeconds = oldHistory, oldSeconds
     SlashCmdList.EZMASTERLOOT("live")
+    staleTestDelete()
+    assert(EZMasterLootDB.plusPlayers == livePlayers and livePlayers.testplayera == livePlayer,
+        "mode switching allowed a stale test-mode deletion")
     table.insert(EZMasterLootDB.history, 1, finishedAward)
 end
 
@@ -2906,6 +4444,13 @@ local oldCount = #frames
 EZMasterLootDB.rollSeconds = 27
 EZMasterLootDB.visualMotion = false
 EZMasterLootDB.plusEnabled = false
+EZMasterLootDB.keepOpenAfterLoot = true
+settings.activeRollBarButton.scripts.OnClick()
+assert(not EZMasterLootDB.showActiveRollBar, "active-roll bar could not be disabled before reload")
+settings.showOnLootButton.scripts.OnClick()
+assert(not EZMasterLootDB.showOnLoot, "show-on-loot preference could not be disabled before reload")
+settings.showOnMenuRollButton.scripts.OnClick()
+assert(not EZMasterLootDB.showOnMenuRoll, "menu-roll preference could not be disabled before reload")
 settings.recentLimitEdit:SetText("7")
 settings.recentLimitEdit.scripts.OnEnterPressed(settings.recentLimitEdit)
 useGlobalScrollControls = true
@@ -2926,8 +4471,24 @@ assert(EZMasterLootDB.rollSeconds == 27, "timer duration did not persist across 
 assert(EZMasterLootDB.recentLootLimit == 7, "recent loot limit did not persist across reload")
 assert(EZMasterLootDB.confirmAwards == false and named.EZMasterLootSettings.confirmAwardsButton.text.label == "OFF",
     "award confirmation preference did not persist across reload")
-assert(not EZMasterLootDB.visualMotion and named.EZMasterLootSettings.motionButton.text.label == "OFF",
-    "motion preference did not persist across reload")
+assert(not named.EZMasterLootSettings.motionButton,
+    "winner animation control returned after reload")
+assert(EZMasterLootDB.keepOpenAfterLoot and named.EZMasterLootSettings.keepOpenButton.text.label == "OFF",
+    "saved keep-open preference did not remain reflected as automatic closing off")
+named.EZMasterLootSettings.keepOpenButton.scripts.OnClick()
+assert(not EZMasterLootDB.showActiveRollBar and named.EZMasterLootSettings.activeRollBarButton.text.label == "OFF",
+    "active-roll bar setting did not persist across reload")
+named.EZMasterLootSettings.activeRollBarButton.scripts.OnClick()
+assert(named.EZMasterLootActiveRollBar.shown and named.EZMasterLootActiveRollBar.point[3] == "BOTTOMLEFT"
+    and named.EZMasterLootActiveRollBar.point[4] == 234 and named.EZMasterLootActiveRollBar.point[5] == 765
+    and named.EZMasterLootActiveRollBar:GetScale() == 1.25,
+    "active-roll bar position and scale were not restored after re-enabling")
+assert(not EZMasterLootDB.showOnLoot and named.EZMasterLootSettings.showOnLootButton.text.label == "OFF",
+    "show-on-loot preference did not persist across reload")
+assert(not EZMasterLootDB.showOnMenuRoll and named.EZMasterLootSettings.showOnMenuRollButton.text.label == "OFF",
+    "menu-roll preference did not persist across reload")
+named.EZMasterLootSettings.showOnLootButton.scripts.OnClick()
+named.EZMasterLootSettings.showOnMenuRollButton.scripts.OnClick()
 assert(not EZMasterLootDB.plusEnabled and named.EZMasterLootSettings.plusEnabledButton.text.label == "OFF",
     "+1 preference did not persist across reload")
 named.EZMasterLootSettings.plusEnabledButton.scripts.OnClick()
@@ -2946,6 +4507,11 @@ assert(restored:GetScale() == EZMasterLootDB.windowScale, "saved scale was not r
 assert(restored.point[3] == "BOTTOMLEFT", "saved relative anchor was not restored")
 assert(math.abs(restored:GetLeft() * restored:GetScale() - 100) < 0.00001,
     "window position changed after reload")
+restored.rulesTab.scripts.OnClick()
+assert(restored.lootRulesEdit:GetText() == "MS > OS"
+    and restored.discordLinkEdit:GetText() == " https://discord.gg/example ",
+    "loot rules and Discord link did not persist across reload")
+restored.lootTab.scripts.OnClick()
 SlashCmdList.EZMASTERLOOT("")
 restored.historyTab.scripts.OnClick()
 historyPlayerRow("TestPlayerA").scripts.OnClick(historyPlayerRow("TestPlayerA"), "LeftButton")
@@ -2977,6 +4543,15 @@ assert(next(EZMasterLootDB.plusPlayers) == nil and stalePlayer.count == 1,
     "stale status action modified a cleared player")
 do
     EZMasterLootDB.recentLootLimit = 201
+    EZMasterLootDB.showOnLoot = "invalid"
+    EZMasterLootDB.showOnMenuRoll = "invalid"
+    EZMasterLootDB.showActiveRollBar = "invalid"
+    EZMasterLootDB.activeRollBarScale = 0 / 0
+    EZMasterLootDB.activeRollBarPosition = {x = 0 / 0, y = 10}
+    EZMasterLootDB.lootRules = false
+    EZMasterLootDB.discordLink = 123
+    local oldTexture = C_Texture
+    C_Texture = {GetAtlasInfo = function(name) if name == "UI-ChatIcon-Discord" then return {} end end}
     local oldPrint, errors = print, {}
     print = function(message) errors[#errors + 1] = message end
     local frameCount = #frames
@@ -2987,7 +4562,23 @@ do
     end
     login.scripts.OnEvent(login, "PLAYER_LOGIN")
     print = oldPrint
-    assert(EZMasterLootDB.recentLootLimit == 3 and errors[1]:find("Invalid saved recent loot limit", 1, true),
-        "invalid saved recent loot limit was not reported and reset")
+    C_Texture = oldTexture
+    assert(named.EZMasterLootActiveRollBar.discordButton.icon.atlas == "UI-ChatIcon-Discord",
+        "bar did not use the game's Discord icon when available")
+    assert(EZMasterLootDB.recentLootLimit == 3 and EZMasterLootDB.showOnLoot == true
+        and EZMasterLootDB.showOnMenuRoll == true and EZMasterLootDB.showActiveRollBar == true
+        and EZMasterLootDB.lootRules == ""
+        and EZMasterLootDB.discordLink == ""
+        and errors[1]:find("Invalid saved show-on-loot setting", 1, true)
+        and errors[2]:find("Invalid saved show-on-menu-roll setting", 1, true)
+        and errors[3]:find("Invalid saved active-roll bar setting", 1, true)
+        and errors[4]:find("Invalid saved recent loot limit", 1, true)
+        and errors[5]:find("Invalid saved loot rules", 1, true)
+        and errors[6]:find("Invalid saved Discord link", 1, true)
+        and errors[7]:find("Invalid saved Minibar scale", 1, true)
+        and errors[8]:find("Invalid saved active-roll bar position", 1, true)
+        and EZMasterLootDB.activeRollBarScale == 1
+        and EZMasterLootDB.activeRollBarPosition == nil,
+        "invalid saved settings were not reported and reset")
 end
 print("EZMasterLoot UI tests passed")

@@ -13,10 +13,15 @@ local defaults = {
     disenchanterCharacter = "",
     rollSeconds = 10,
     confirmAwards = true,
-    visualMotion = true,
+    showOnLoot = true,
+    showOnMenuRoll = true,
     keepOpenAfterLoot = false,
+    showActiveRollBar = true,
+    activeRollBarScale = 1,
     plusEnabled = true,
     recentLootLimit = 3,
+    lootRules = "",
+    discordLink = "",
     history = {},
     plusPlayers = {},
     windowPoint = nil,
@@ -56,9 +61,27 @@ local function InitDB()
         print("|cffff5555EZMasterLoot:|r Invalid saved keep-open setting; using the default.")
         EZMasterLootDB.keepOpenAfterLoot = defaults.keepOpenAfterLoot
     end
+    if type(EZMasterLootDB.showOnLoot) ~= "boolean" then
+        print("|cffff5555EZMasterLoot:|r Invalid saved show-on-loot setting; using the default.")
+        EZMasterLootDB.showOnLoot = defaults.showOnLoot
+    end
+    if type(EZMasterLootDB.showOnMenuRoll) ~= "boolean" then
+        print("|cffff5555EZMasterLoot:|r Invalid saved show-on-menu-roll setting; using the default.")
+        EZMasterLootDB.showOnMenuRoll = defaults.showOnMenuRoll
+    end
+    if type(EZMasterLootDB.showActiveRollBar) ~= "boolean" then
+        print("|cffff5555EZMasterLoot:|r Invalid saved active-roll bar setting; using the default.")
+        EZMasterLootDB.showActiveRollBar = defaults.showActiveRollBar
+    end
     if not ValidRecentLootLimit(EZMasterLootDB.recentLootLimit) then
         print("|cffff5555EZMasterLoot:|r Invalid saved recent loot limit; using 3 awards.")
         EZMasterLootDB.recentLootLimit = defaults.recentLootLimit
+    end
+    for _, field in ipairs({{"lootRules", "loot rules"}, {"discordLink", "Discord link"}}) do
+        if type(EZMasterLootDB[field[1]]) ~= "string" then
+            print("|cffff5555EZMasterLoot:|r Invalid saved " .. field[2] .. "; using an empty field.")
+            EZMasterLootDB[field[1]] = ""
+        end
     end
 end
 
@@ -292,6 +315,8 @@ local testLoot = {}
 local testPlusPlayers = {}
 local currentCorpseID, lootSessionSerial = nil, 0
 local pendingAwards = {}
+local nativeAward = {registered = false}
+local rollCopies = {pending = {}}
 
 local function PlusPlayers()
     return testMode and testPlusPlayers or EZMasterLootDB.plusPlayers
@@ -338,12 +363,20 @@ local function CancelPendingAwards()
     local classes = RosterClasses()
     for _, award in pairs(pendingAwards) do
         print("|cffff5555EZMasterLoot:|r Could not confirm the MS award to "
-            .. ColorPlayerName(award.name, PlusClass(classes, award.name)) .. "; no +1 was added.")
+            .. ColorPlayerName(award.name, PlusClass(classes, award.name)) .. "; history and +1 were not updated.")
+    end
+    for slot, award in pairs(rollCopies.pending) do
+        if not pendingAwards[slot] then
+            print("|cffff5555EZMasterLoot:|r Could not confirm the award to "
+                .. ColorPlayerName(award.name, PlusClass(classes, award.name))
+                .. (award.history and "; history was not updated." or "; verify the award and history."))
+        end
     end
     pendingAwards = {}
+    rollCopies.pending = {}
 end
 
-local function GiveItemTo(slot, targetName, trackMS)
+local function GiveItemTo(slot, targetName, trackMS, roll, history)
     if not slot or not targetName then return false, "Missing loot slot or recipient." end
     if testMode then
         print("|cff33ff99EZMasterLoot TEST:|r Simulated award to "
@@ -351,7 +384,23 @@ local function GiveItemTo(slot, targetName, trackMS)
         if trackMS then RecordMSAward(targetName) end
         return true
     end
+    local linkedRoll = roll or rollCopies.Resolve(slot)
+    if linkedRoll and rollCopies.IsPending(linkedRoll) then
+        return false, "An award for this roll is awaiting confirmation."
+    end
     if pendingAwards[slot] then return false, "An MS award for this slot is awaiting confirmation." end
+    if rollCopies.pending[slot] then return false, "An award for this slot is awaiting confirmation." end
+    if roll then
+        for _, award in pairs(rollCopies.pending) do
+            if award.roll == roll then return false, "An award for this roll is awaiting confirmation." end
+        end
+    end
+    if nativeAward.context and nativeAward.context.attempt and nativeAward.context.selection.slot == slot then
+        return false, "A native loot assignment for this slot is awaiting confirmation."
+    end
+    if roll and nativeAward.context and nativeAward.context.attempt and nativeAward.context.roll == roll then
+        return false, "A native award for this roll is awaiting confirmation."
+    end
     
     if not GiveMasterLoot then return false, "Master-loot distribution API (GiveMasterLoot) is unavailable." end
     
@@ -366,15 +415,25 @@ local function GiveItemTo(slot, targetName, trackMS)
     
     for _, candidate in ipairs(candidates) do
         if SameName(candidate.name, targetName) then
+            if nativeAward.context and nativeAward.context.selection.slot == slot then
+                nativeAward.context = nil
+            end
             local pending
             if trackMS then
                 pending = {name = targetName, corpse = currentCorpseID, started = GetTime()}
                 pendingAwards[slot] = pending
             end
+            local rollPending
+            if roll then
+                rollPending = {name = targetName, corpse = currentCorpseID, started = GetTime(),
+                    roll = roll, history = history}
+                rollCopies.pending[slot] = rollPending
+            end
             -- GiveMasterLoot signature: GiveMasterLoot(slot, index)
             local ok, err = pcall(GiveMasterLoot, slot, candidate.index)
             if not ok then
                 if pendingAwards[slot] == pending then pendingAwards[slot] = nil end
+                if rollCopies.pending[slot] == rollPending then rollCopies.pending[slot] = nil end
                 return false, "API error: " .. tostring(err)
             end
             if pending and pendingAwards[slot] == pending then
@@ -430,6 +489,7 @@ end
 
 local mainFrame, rowsFrame, settingsFrame
 local confirmClearPlus = false
+local confirmDeletePlus
 local trackedRolls = {}
 local lootSlots = {}
 local rollSerial = 0
@@ -437,9 +497,11 @@ local activeTab = "loot"
 local historyExpandedPlayer, historyItem
 local historySearch = ""
 local historyCollapsedItems = {}
+local historyDelete
 local currentCorpseName = nil  -- Current corpse's name
 local currentActiveSlot = nil
 local lootRevision = 0
+local nativeLootRevision = 0
 local attachConfirmation
 local skinAPI = nil  -- Will hold EllesmereUI's skin API if available
 local MIN_WINDOW_SCALE, MAX_WINDOW_SCALE = 0.65, 1.5
@@ -488,6 +550,137 @@ local function SameRollItem(roll, data)
     return roll.itemName and data.itemName and roll.itemName == data.itemName
 end
 
+function rollCopies.Mark(roll, name)
+    if not roll or not name then return end
+    roll.awarded = roll.awarded or {}
+    roll.awarded[string.lower(CleanName(name))] = true
+end
+
+function rollCopies.WasAwarded(roll, name)
+    return roll.awarded and roll.awarded[string.lower(CleanName(name))]
+end
+
+function rollCopies.IsPending(roll)
+    if nativeAward.context and nativeAward.context.attempt and nativeAward.context.roll == roll then return true end
+    for _, award in pairs(rollCopies.pending) do
+        if award.roll == roll then return true end
+    end
+    return false
+end
+
+function rollCopies.Invalidate(roll)
+    if roll and IsTrackedRoll(roll) then
+        roll.session, roll.needsConfirmation = nil, true
+        attachConfirmation = nil
+    end
+end
+
+function rollCopies.Resolve(slot)
+    if not currentCorpseID then return nil end
+    local exact = GetActiveRollForSlot(slot)
+    if exact then return exact end
+    local data
+    for _, candidate in ipairs(lootSlots) do
+        if candidate.slot == slot then data = candidate; break end
+    end
+    if not data or not data.source or not data.link then return nil end
+    local match
+    for _, roll in ipairs(trackedRolls) do
+        if roll.session == currentCorpseID and roll.source == data.source and roll.link == data.link then
+            if match then return nil end
+            match = roll
+        end
+    end
+    return match
+end
+
+function rollCopies.BeforeClear(slot)
+    if not currentCorpseID then return end
+    local roll = rollCopies.Resolve(slot)
+    if not roll then
+        local cleared
+        for _, data in ipairs(lootSlots) do
+            if data.slot == slot then cleared = data; break end
+        end
+        if cleared then
+            for _, candidate in ipairs(trackedRolls) do
+                if candidate.session == currentCorpseID and SameRollItem(candidate, cleared)
+                    and (not candidate.source or not cleared.source or candidate.source == cleared.source) then
+                    candidate.distributed = true
+                end
+            end
+        end
+        return
+    end
+    roll.distributed = true
+    -- Independently started rolls must not silently claim each other's copies.
+    for _, other in ipairs(trackedRolls) do
+        if other ~= roll and SameRollItem(roll, other)
+            and (not roll.source or not other.source or roll.source == other.source) then
+            if roll.slot == slot then RemoveRoll(roll) end
+            return
+        end
+    end
+    local count, verified = 0, roll.source ~= nil and roll.link ~= nil
+    for _, data in ipairs(lootSlots) do
+        if SameRollItem(roll, data) and (not roll.source or not data.source or roll.source == data.source) then
+            count = count + 1
+            if not data.source or not data.link then verified = false end
+        end
+    end
+    if count > 1 then
+        roll.copyClear = {count = count, verified = verified}
+    elseif roll.slot == slot then
+        RemoveRoll(roll)
+    end
+end
+
+function rollCopies.AfterScan()
+    for index = #trackedRolls, 1, -1 do
+        local roll = trackedRolls[index]
+        local cleared = roll.copyClear
+        if cleared then
+            roll.copyClear = nil
+            local matches, available = 0, nil
+            for _, data in ipairs(lootSlots) do
+                if SameRollItem(roll, data) and (not roll.source or not data.source or roll.source == data.source) then
+                    matches = matches + 1
+                    if not data.source or not data.link then cleared.verified = false end
+                    local owner = GetActiveRollForSlot(data.slot)
+                    if not owner or owner == roll then
+                        if not available or data.slot == roll.slot then available = data end
+                    end
+                end
+            end
+            if matches == 0 or not available then
+                RemoveRoll(roll)
+            elseif cleared.verified and matches < cleared.count then
+                roll.session, roll.slot = currentCorpseID, available.slot
+                roll.needsConfirmation = nil
+                roll.autoReattach = matches == 1
+            else
+                roll.session, roll.needsConfirmation = nil, true
+                print("|cffff5555EZMasterLoot:|r Confirm the remaining item before reattaching its roll.")
+            end
+        end
+    end
+end
+
+function rollCopies.TestClear(slot)
+    local index
+    for i, data in ipairs(lootSlots) do
+        if data.slot == slot and data.consumable then index = i; break end
+    end
+    if not index then return false end
+    rollCopies.BeforeClear(slot)
+    table.remove(lootSlots, index)
+    testLoot[slot] = nil
+    lootRevision = lootRevision + 1
+    if currentActiveSlot == slot then currentActiveSlot = nil end
+    rollCopies.AfterScan()
+    return true
+end
+
 local function CanAttachRoll(roll, data)
     if not roll or roll.session or not currentCorpseID or not data then return false end
     if GetActiveRollForSlot(data.slot) then return false end
@@ -533,6 +726,24 @@ local function LootSource(slot)
     return source
 end
 
+function rollCopies.SlotMatches(slot)
+    if testMode then return true end
+    for _, data in ipairs(lootSlots) do
+        if data.slot == slot then
+            if data.link then
+                if ItemLink(slot) ~= data.link then return false end
+            elseif data.itemName and GetLootSlotInfo then
+                local ok, _, name = pcall(GetLootSlotInfo, slot)
+                if not ok or not IsReadable(name) or name ~= data.itemName then return false end
+            elseif ItemName(slot) ~= data.name then
+                return false
+            end
+            return not data.source or LootSource(slot) == data.source
+        end
+    end
+    return false
+end
+
 local function TrackItem(slot)
     if currentActiveSlot == slot then return end
     currentActiveSlot = slot
@@ -558,24 +769,34 @@ local itemActions = {
     {"BANK", "Bank", 1, 0.78, 0.43, function(slot)
         local name = EZMasterLootDB.bankCharacter
         if name == "" then print("|cffff5555EZMasterLoot:|r Set a bank character in Settings first."); return end
-        local rollHistory = SnapshotRoll(GetActiveRollForSlot(slot))
-        local ok, err = GiveItemTo(slot, name)
+        local item = ItemName(slot)
+        local roll = rollCopies.Resolve(slot)
+        local rollHistory = SnapshotRoll(roll)
+        local ok, err = GiveItemTo(slot, name, nil, roll)
         if ok then
-            AddHistory({ item = ItemName(slot), recipient = name, method = "Bank", time = date("%m-%d %H:%M"),
+            AddHistory({ item = item, recipient = name, method = "Bank", time = date("%m-%d %H:%M"),
                 rollHistory = rollHistory })
-            if testMode then ClearSlotRoll(slot) end
+            if testMode then
+                rollCopies.Mark(roll, name)
+                if not rollCopies.TestClear(slot) then ClearSlotRoll(slot) end
+            end
             EML.Refresh()
         else print("|cffff5555EZMasterLoot:|r " .. err) end
     end, "Award item to the configured bank character"},
     {"DE", "Disenchant", 0.79, 0.64, 0.91, function(slot)
         local name = EZMasterLootDB.disenchanterCharacter
         if name == "" then print("|cffff5555EZMasterLoot:|r Set a disenchanter in Settings first."); return end
-        local rollHistory = SnapshotRoll(GetActiveRollForSlot(slot))
-        local ok, err = GiveItemTo(slot, name)
+        local item = ItemName(slot)
+        local roll = rollCopies.Resolve(slot)
+        local rollHistory = SnapshotRoll(roll)
+        local ok, err = GiveItemTo(slot, name, nil, roll)
         if ok then
-            AddHistory({ item = ItemName(slot), recipient = name, method = "Disenchant", time = date("%m-%d %H:%M"),
+            AddHistory({ item = item, recipient = name, method = "Disenchant", time = date("%m-%d %H:%M"),
                 rollHistory = rollHistory })
-            if testMode then ClearSlotRoll(slot) end
+            if testMode then
+                rollCopies.Mark(roll, name)
+                if not rollCopies.TestClear(slot) then ClearSlotRoll(slot) end
+            end
             EML.Refresh()
         else print("|cffff5555EZMasterLoot:|r " .. err) end
     end, "Award item to the configured disenchanter"},
@@ -584,14 +805,18 @@ local itemActions = {
 local rollActions = {
     {"GIVE", "Award item", 1, 0.78, 0.43, function(session, entry)
         local rollHistory = SnapshotRoll(session)
-        local ok, err = GiveItemTo(session.slot, entry.name, session.kind == "MS" and session.plusEnabled)
+        local slot = session.slot
+        local history = {
+            item = session.item, recipient = entry.name, method = session.kind, roll = entry.value,
+            time = date("%m-%d %H:%M"), rollHistory = rollHistory
+        }
+        local ok, err = GiveItemTo(slot, entry.name, session.kind == "MS" and session.plusEnabled, session, history)
         if ok then
-            AddHistory({
-                item = session.item, recipient = entry.name,
-                method = session.kind, roll = entry.value,
-                time = date("%m-%d %H:%M"), rollHistory = rollHistory
-            })
-            if testMode then RemoveRoll(session) end
+            if testMode then
+                AddHistory(history)
+                rollCopies.Mark(session, entry.name)
+                if not rollCopies.TestClear(slot) then RemoveRoll(session) end
+            end
             EML.Refresh()
         else
             print("|cffff5555EZMasterLoot:|r " .. err)
@@ -653,6 +878,303 @@ local function SameRollPriority(session, a, b)
         or RollPlus(session, a) == RollPlus(session, b))
 end
 
+function rollCopies.Leader(session)
+    SortRolls(session)
+    local leader, ties = nil, 0
+    for _, entry in ipairs(session.rolls) do
+        if not rollCopies.WasAwarded(session, entry.name) then
+            if not leader then leader = entry end
+            if not SameRollPriority(session, entry, leader) then break end
+            ties = ties + 1
+        end
+    end
+    return leader, ties
+end
+
+function EML.AnnounceInfo(key, title)
+    local message = EZMasterLootDB[key]:match("^%s*(.-)%s*$")
+    if message == "" then
+        print("|cffff5555EZMasterLoot:|r Enter " .. title .. " before announcing.")
+    elseif message:find("[%c]") then
+        print("|cffff5555EZMasterLoot:|r " .. title .. " must be a single line.")
+    elseif #message > 255 then
+        print("|cffff5555EZMasterLoot:|r " .. title .. " must be at most 255 bytes.")
+    elseif testMode then
+        print("|cff33ff99EZMasterLoot TEST:|r " .. message .. " (no raid message sent)")
+    elseif not IsInRaid or not IsInRaid() then
+        print("|cffff5555EZMasterLoot:|r Join a raid to announce " .. title .. ".")
+    else
+        SendAnnouncement(message, "RAID")
+    end
+end
+
+EML.activeRollResults = {}
+
+function EML.CreateResizeGrip(frame, anchor, tooltip, save, onScale, dragHeight)
+    local grip = CreateFrame("Button", nil, anchor or frame)
+    frame.resizeGrip = grip
+    grip:SetSize(18, 18)
+    grip:SetPoint("BOTTOMRIGHT", -2, 2)
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    grip:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetText(tooltip)
+        GameTooltip:Show()
+    end)
+    grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    local resizing = false
+    local function stopResize()
+        if not resizing then return end
+        resizing = false
+        grip:SetScript("OnUpdate", nil)
+        save(frame)
+    end
+    grip:SetScript("OnMouseDown", function(_, button)
+        if button ~= "LeftButton" then return end
+        local left, top = frame:GetLeft(), frame:GetTop()
+        if not IsReadable(left) or not IsReadable(top)
+            or type(left) ~= "number" or type(top) ~= "number" then
+            print("|cffff5555EZMasterLoot:|r Cannot resize until the window position is available.")
+            return
+        end
+        GameTooltip:Hide()
+        local startX, startY = GetCursorPosition()
+        local startScale = frame:GetScale()
+        local parentScale = UIParent:GetEffectiveScale()
+        local maxWidthScale = (UIParent:GetWidth() - left * startScale) / frame:GetWidth()
+        local maxHeightScale = top * startScale / frame:GetHeight()
+        local maxScale = math.min(MAX_WINDOW_SCALE, math.max(startScale, maxWidthScale),
+            math.max(startScale, maxHeightScale))
+        resizing = true
+        grip:SetScript("OnUpdate", function()
+            if not IsMouseButtonDown("LeftButton") then stopResize(); return end
+            local x, y = GetCursorPosition()
+            local dx = (x - startX) / (frame:GetWidth() * parentScale)
+            local dy = (startY - y) / ((dragHeight or frame:GetHeight()) * parentScale)
+            local change = math.abs(dx) >= math.abs(dy) and dx or dy
+            local newScale = math.max(MIN_WINDOW_SCALE, math.min(maxScale, startScale + change))
+            if newScale ~= frame:GetScale() then
+                frame:SetScale(newScale)
+                frame:ClearAllPoints()
+                frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT",
+                    left * startScale / newScale, top * startScale / newScale)
+                if onScale then onScale(newScale) end
+            end
+        end)
+    end)
+    grip:SetScript("OnMouseUp", stopResize)
+    grip:SetScript("OnHide", stopResize)
+    frame:HookScript("OnHide", stopResize)
+    return grip
+end
+
+function EML.UpdateActiveRollBar()
+    local frame = EML.activeRollBar
+    if not EZMasterLootDB.showActiveRollBar then
+        if frame then frame:Hide() end
+        return
+    end
+    if not frame then
+        frame = CreateFrame("Frame", "EZMasterLootActiveRollBar", UIParent)
+        EML.activeRollBar = frame
+        frame:SetSize(250, 24)
+        frame:SetFrameStrata("MEDIUM")
+        frame:SetMovable(true)
+        frame:SetClampedToScreen(true)
+        local scale = EZMasterLootDB.activeRollBarScale
+        if type(scale) ~= "number" or scale ~= scale then
+            print("|cffff5555EZMasterLoot:|r Invalid saved Minibar scale; using the default.")
+            scale = 1
+        end
+        scale = math.max(MIN_WINDOW_SCALE, math.min(MAX_WINDOW_SCALE, scale))
+        EZMasterLootDB.activeRollBarScale = scale
+        frame:SetScale(scale)
+        local position = EZMasterLootDB.activeRollBarPosition
+        if position ~= nil and (type(position) ~= "table" or type(position.x) ~= "number"
+            or type(position.y) ~= "number" or position.x ~= position.x or position.y ~= position.y
+            or math.abs(position.x) > 1000000 or math.abs(position.y) > 1000000) then
+            print("|cffff5555EZMasterLoot:|r Invalid saved active-roll bar position; using the default.")
+            EZMasterLootDB.activeRollBarPosition, position = nil, nil
+        end
+        if position then
+            frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", position.x, position.y)
+        else
+            frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 50, -220)
+        end
+        local header = CreateFrame("Frame", nil, frame)
+        frame.header = header
+        header:SetPoint("TOPLEFT")
+        header:SetPoint("TOPRIGHT")
+        header:SetHeight(24)
+        header:EnableMouse(true)
+        header:RegisterForDrag("LeftButton")
+        local background = header:CreateTexture(nil, "BACKGROUND")
+        header.background = background
+        background:SetAllPoints()
+        background:SetColorTexture(0.055, 0.06, 0.075, 0.68)
+        local accent = header:CreateTexture(nil, "ARTWORK")
+        accent:SetPoint("BOTTOMLEFT")
+        accent:SetPoint("BOTTOMRIGHT")
+        accent:SetHeight(1)
+        accent:SetColorTexture(0.72, 0.52, 0.25, 0.75)
+        local title = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        frame.title = title
+        title:SetPoint("LEFT", 8, 0)
+        title:SetWidth(152)
+        title:SetJustifyH("LEFT")
+        title:SetText("EZMasterLoot")
+        title:SetTextColor(1, 0.78, 0.43)
+        local function addShortcut(name, offset, texture, atlas, tooltip, action)
+            local button = CreateFrame("Button", nil, header)
+            frame[name] = button
+            button:SetSize(20, 20)
+            button:SetPoint("RIGHT", header, "RIGHT", offset, 0)
+            button.icon = button:CreateTexture(nil, "ARTWORK")
+            button.icon:SetSize(15, 15)
+            button.icon:SetPoint("CENTER")
+            if atlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+                button.icon:SetAtlas(atlas)
+            else
+                button.icon:SetTexture(texture)
+            end
+            button.icon:SetVertexColor(0.82, 0.84, 0.88)
+            button:SetScript("OnEnter", function(self)
+                self.icon:SetVertexColor(1, 0.78, 0.43)
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:SetText(tooltip)
+                GameTooltip:Show()
+            end)
+            button:SetScript("OnLeave", function(self)
+                self.icon:SetVertexColor(0.82, 0.84, 0.88)
+                GameTooltip:Hide()
+            end)
+            button:SetScript("OnClick", function()
+                if not EZMasterLootDB.showActiveRollBar or not frame:IsShown() then
+                    print("|cffff5555EZMasterLoot:|r The active-roll bar is not visible.")
+                    return
+                end
+                action()
+            end)
+        end
+        addShortcut("rulesButton", -66, "Interface\\AddOns\\EZMasterLoot\\media\\megaphone.tga", nil,
+            "Announce loot rules in raid chat", function() EML.AnnounceInfo("lootRules", "loot rules") end)
+        addShortcut("discordButton", -44, "Interface\\AddOns\\EZMasterLoot\\media\\discord.tga",
+            "UI-ChatIcon-Discord", "Announce Discord link in raid chat",
+            function() EML.AnnounceInfo("discordLink", "the Discord link") end)
+        addShortcut("openButton", -22, "Interface\\Icons\\INV_Misc_Bag_08", nil,
+            "Open EZMasterLoot", function() EML.ShowMainWindow() end)
+        local function savePosition()
+            local left, top = frame:GetLeft(), frame:GetTop()
+            if not IsReadable(left) or not IsReadable(top)
+                or type(left) ~= "number" or type(top) ~= "number" then
+                print("|cffff5555EZMasterLoot:|r Could not save the active-roll bar position.")
+                return
+            end
+            EZMasterLootDB.activeRollBarPosition = {x = left, y = top}
+            frame:ClearAllPoints()
+            frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+        end
+        local dragging = false
+        local function stopMoving()
+            if not dragging then return end
+            dragging = false
+            frame:StopMovingOrSizing()
+            savePosition()
+        end
+        header:SetScript("OnDragStart", function()
+            dragging = true
+            frame:StartMoving()
+        end)
+        header:SetScript("OnDragStop", stopMoving)
+        frame:SetScript("OnHide", stopMoving)
+        EML.CreateResizeGrip(frame, header, "Drag to resize the Minibar", function()
+            EZMasterLootDB.activeRollBarScale = frame:GetScale()
+            savePosition()
+        end, nil, frame:GetWidth())
+
+        local row = CreateFrame("Frame", nil, frame)
+        frame.row = row
+        row:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -1)
+        row:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", 0, -1)
+        row:SetHeight(40)
+        local rowBackground = row:CreateTexture(nil, "BACKGROUND")
+        row.background = rowBackground
+        rowBackground:SetAllPoints()
+        rowBackground:SetColorTexture(0.055, 0.06, 0.075, 0.60)
+        row.item = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.item:SetPoint("TOPLEFT", 8, -5)
+        row.item:SetWidth(190)
+        row.item:SetJustifyH("LEFT")
+        row.item:SetWordWrap(false)
+        row.timer = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.timer:SetPoint("TOPRIGHT", -8, -5)
+        row.timer:SetTextColor(1, 0.78, 0.43)
+        row.leader = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.leader:SetPoint("BOTTOMLEFT", 8, 5)
+        row.leader:SetWidth(234)
+        row.leader:SetJustifyH("LEFT")
+        row.leader:SetWordWrap(false)
+        frame.resultRows = {}
+    end
+    frame:Show()
+    local roll = GetActiveRoll()
+    local count = 0
+    if roll then
+        local leader, ties = rollCopies.Leader(roll)
+        frame.row.item:SetText((roll.testMode and "|cff33ff99[TEST]|r " or "")
+            .. (roll.kind == "MS" and "|cffffc66dMS|r" or "|cff80caffOS|r") .. "  " .. roll.item)
+        frame.row.timer:SetText(math.max(0, math.ceil(roll.deadline - GetTime())) .. "s")
+        if roll.trackingInterrupted then
+            frame.row.leader:SetText("|cffff7777Tracking interrupted - verify rolls|r")
+        elseif ties > 1 then
+            frame.row.leader:SetText("|cffffc66dTied lead (" .. ties .. ")|r")
+        elseif leader then
+            frame.row.leader:SetText("Lead: " .. ColorPlayerName(leader.name, PlusClass(RosterClasses(), leader.name))
+                .. " (" .. leader.value .. ")")
+        elseif roll.awarded then
+            frame.row.leader:SetText("All rollers awarded")
+        else
+            frame.row.leader:SetText("Waiting for rolls")
+        end
+        frame.row:Show()
+        count = 1
+    else
+        frame.row:Hide()
+    end
+    for _, row in ipairs(frame.resultRows) do row:Hide() end
+    for i, result in ipairs(EML.activeRollResults) do
+        local row = frame.resultRows[i]
+        if not row then
+            row = CreateFrame("Frame", nil, frame)
+            frame.resultRows[i] = row
+            row:SetHeight(40)
+            row.background = row:CreateTexture(nil, "BACKGROUND")
+            row.background:SetAllPoints()
+            row.background:SetColorTexture(0.055, 0.06, 0.075, 0.60)
+            row.item = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            row.item:SetPoint("TOPLEFT", 8, -5)
+            row.item:SetWidth(234)
+            row.item:SetJustifyH("LEFT")
+            row.item:SetWordWrap(false)
+            row.winner = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            row.winner:SetPoint("BOTTOMLEFT", 8, 5)
+            row.winner:SetWidth(234)
+            row.winner:SetJustifyH("LEFT")
+            row.winner:SetWordWrap(false)
+        end
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", frame.header, "BOTTOMLEFT", 0, -1 - count * 41)
+        row:SetPoint("TOPRIGHT", frame.header, "BOTTOMRIGHT", 0, -1 - count * 41)
+        row.item:SetText(result.item)
+        row.winner:SetText(result.text)
+        row:Show()
+        count = count + 1
+    end
+    frame:SetHeight(24 + count * 41)
+end
+
 SnapshotRoll = function(session)
     if not session then return nil end
     SortRolls(session)
@@ -709,25 +1231,41 @@ local function FinishRoll(session)
     local prefix = session.kind .. " roll for " .. session.item .. " is over: "
     local leader = session.rolls[1]
     local message
+    local result
     if not leader then
         message = prefix .. "no rolls were received."
+        result = "|cffb0b0b0No rolls received|r"
     else
-        local tied = {}
+        local tied, colored = {}, {}
+        local classes = RosterClasses()
         for _, entry in ipairs(session.rolls) do
             if not SameRollPriority(session, entry, leader) then break end
             tied[#tied + 1] = entry.name
+            if #colored < 3 then
+                colored[#colored + 1] = ColorPlayerName(entry.name, PlusClass(classes, entry.name))
+            end
         end
         if #tied == 1 then
             message = prefix .. leader.name .. " wins with a roll of " .. leader.value .. "."
+            result = "|cff80e699Winner:|r " .. colored[1] .. " (" .. leader.value .. ")"
         else
             local names = {}
             for i = 1, math.min(3, #tied) do names[#names + 1] = tied[i] end
             local others = #tied > 3 and (" and " .. (#tied - 3) .. " others") or ""
             message = prefix .. table.concat(names, ", ") .. others .. " tied with a roll of "
                 .. leader.value .. "; reroll."
+            result = "|cffffc66dTie:|r " .. table.concat(colored, ", ") .. others .. " (" .. leader.value .. ")"
         end
     end
-    if session.trackingInterrupted then message = message .. " Tracking was interrupted; verify rolls manually." end
+    if session.trackingInterrupted then
+        message = message .. " Tracking was interrupted; verify rolls manually."
+        result = "|cffff7777Verify:|r " .. result
+    end
+    EML.activeRollResults[#EML.activeRollResults + 1] = {
+        item = (session.testMode and "|cff33ff99[TEST]|r " or "")
+            .. (session.kind == "MS" and "|cffffc66dMS|r" or "|cff80caffOS|r") .. "  " .. session.item,
+        text = result, expires = GetTime() + 5
+    }
     if not SendRollMessage(session, message, true) then
         print("|cffff5555EZMasterLoot:|r Result was not sent: " .. message)
     end
@@ -735,8 +1273,17 @@ local function FinishRoll(session)
 end
 
 local function RunRollAction(session, entry, action)
+    if rollCopies.IsPending(session) then
+        print("|cffff5555EZMasterLoot:|r Wait for the pending award to be confirmed.")
+        return
+    end
+    if action[1] == "GIVE" and not rollCopies.SlotMatches(session.slot) then
+        print("|cffff5555EZMasterLoot:|r This loot slot changed; reopen the loot window and verify the item.")
+        return
+    end
     if IsTrackedRoll(session)
-        and (action[1] ~= "GIVE" or GetActiveRollForSlot(session.slot) == session) then
+        and (action[1] ~= "GIVE" or (GetActiveRollForSlot(session.slot) == session
+            and not rollCopies.WasAwarded(session, entry.name))) then
         for _, roll in ipairs(session.rolls) do
             if roll == entry then
                 action[6](session, entry)
@@ -908,7 +1455,11 @@ local function CreateMainWindow()
         self:StopMovingOrSizing()
         SaveWindowPosition(self)
     end)
-    mainFrame:SetScript("OnHide", CancelAwardConfirmation)
+    mainFrame:SetScript("OnHide", function()
+        CancelAwardConfirmation()
+        historyDelete = nil
+        confirmDeletePlus = nil
+    end)
     local scale = EZMasterLootDB.windowScale
     if type(scale) ~= "number" or scale ~= scale then
         print("|cffff5555EZMasterLoot:|r Invalid saved window scale; using the default.")
@@ -984,9 +1535,19 @@ local function CreateMainWindow()
         confirmClearPlus = false
         EML.Refresh()
     end)
+    local rulesTab = CreateHeaderButton(mainFrame, "Loot Rules", 100, 20)
+    mainFrame.rulesTab = rulesTab
+    rulesTab:SetPoint("LEFT", plusTab, "RIGHT", 4, 0)
+    rulesTab:SetScript("OnClick", function()
+        CancelAwardConfirmation()
+        activeTab = "rules"
+        confirmClearPlus = false
+        EML.Refresh()
+    end)
     SetHeaderTabSelected(lootTab, activeTab == "loot")
     SetHeaderTabSelected(historyTab, activeTab == "history")
     SetHeaderTabSelected(plusTab, activeTab == "plus")
+    SetHeaderTabSelected(rulesTab, activeTab == "rules")
 
     local scroll = CreateFrame("ScrollFrame", "EZMasterLootScrollFrame", mainFrame, "UIPanelScrollFrameTemplate")
     mainFrame.scroll = scroll
@@ -997,61 +1558,12 @@ local function CreateMainWindow()
     rowsFrame:SetSize(380, 1)
     scroll:SetScrollChild(rowsFrame)
 
-    local grip = CreateFrame("Button", nil, mainFrame)
-    mainFrame.resizeGrip = grip
-    grip:SetSize(18, 18)
-    grip:SetPoint("BOTTOMRIGHT", -2, 2)
-    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
-    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
-    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-    grip:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-        GameTooltip:SetText("Drag to resize EZMasterLoot")
-        GameTooltip:Show()
+    EML.CreateResizeGrip(mainFrame, nil, "Drag to resize EZMasterLoot", function(frame)
+        EZMasterLootDB.windowScale = frame:GetScale()
+        SaveWindowPosition(frame)
+    end, function(scale)
+        if settingsFrame then settingsFrame:SetScale(scale) end
     end)
-    grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    local resizing = false
-    local function StopResize()
-        if not resizing then return end
-        resizing = false
-        grip:SetScript("OnUpdate", nil)
-        EZMasterLootDB.windowScale = mainFrame:GetScale()
-        SaveWindowPosition(mainFrame)
-    end
-    grip:SetScript("OnMouseDown", function(_, button)
-        if button ~= "LeftButton" then return end
-        local left, top = mainFrame:GetLeft(), mainFrame:GetTop()
-        if not left or not top then
-            print("|cffff5555EZMasterLoot:|r Cannot resize the window until its position is available.")
-            return
-        end
-        GameTooltip:Hide()
-        local startX, startY = GetCursorPosition()
-        local startScale = mainFrame:GetScale()
-        local parentScale = UIParent:GetEffectiveScale()
-        local maxWidthScale = (UIParent:GetWidth() - left * startScale) / mainFrame:GetWidth()
-        local maxHeightScale = top * startScale / mainFrame:GetHeight()
-        local maxScale = math.min(MAX_WINDOW_SCALE, math.max(startScale, maxWidthScale),
-            math.max(startScale, maxHeightScale))
-        resizing = true
-        grip:SetScript("OnUpdate", function()
-            if not IsMouseButtonDown("LeftButton") then StopResize(); return end
-            local x, y = GetCursorPosition()
-            local dx = (x - startX) / (mainFrame:GetWidth() * parentScale)
-            local dy = (startY - y) / (mainFrame:GetHeight() * parentScale)
-            local change = math.abs(dx) >= math.abs(dy) and dx or dy
-            local newScale = math.max(MIN_WINDOW_SCALE, math.min(maxScale, startScale + change))
-            if newScale ~= mainFrame:GetScale() then
-                mainFrame:SetScale(newScale)
-                mainFrame:ClearAllPoints()
-                mainFrame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT",
-                    left * startScale / newScale, top * startScale / newScale)
-                if settingsFrame then settingsFrame:SetScale(newScale) end
-            end
-        end)
-    end)
-    grip:SetScript("OnMouseUp", StopResize)
-    grip:SetScript("OnHide", StopResize)
 
     if settingsFrame then settingsFrame:SetFrameStrata("DIALOG") end
     if EZMasterLootDB.windowPoint then
@@ -1113,6 +1625,152 @@ local function ConfigureActionButton(button, action, width, height, tooltip, onC
     button.text:SetText(action[1])
     button.text:SetTextColor(action[3], action[4], action[5])
     SetActionButtonHandlers(button, tooltip, onClick)
+end
+
+function EML.GroupMemberName(unit)
+    if UnitExists and not UnitExists(unit) then return nil end
+    local name
+    if NameUtil and type(NameUtil.GetUnmodifiedUnitFullName) == "function" then
+        local ok, value = pcall(NameUtil.GetUnmodifiedUnitFullName, unit)
+        if not ok then return nil end
+        name = value
+    elseif GetUnitName then
+        name = GetUnitName(unit, true)
+    elseif UnitName then
+        local first, second = UnitName(unit)
+        if IsReadable(first) and IsReadable(second) and type(first) == "string"
+            and type(second) == "string" and second ~= "" then
+            name = first .. " " .. second
+        else
+            name = first
+        end
+    end
+    if IsReadable(name) and type(name) == "string" and name ~= "" then return name end
+end
+
+function EML.CurrentMasterLooter()
+    local getMethod = C_PartyInfo and C_PartyInfo.GetLootMethod or GetLootMethod
+    if type(getMethod) ~= "function" then return "Unavailable" end
+    local method, partyID, raidID = getMethod()
+    if not IsReadable(method) then return "Unavailable" end
+    local masterMethod = Enum and Enum.LootMethod and Enum.LootMethod.Masterlooter or 2
+    if method ~= "master" and method ~= masterMethod then return "Master loot off" end
+    local unit
+    if IsReadable(partyID) and partyID == 0 then
+        unit = "player"
+    elseif IsInRaid and IsInRaid() then
+        if IsReadable(raidID) and type(raidID) == "number" and raidID > 0 then unit = "raid" .. raidID end
+    elseif IsReadable(partyID) and type(partyID) == "number" then
+        if partyID > 0 then unit = "party" .. partyID end
+    end
+    return unit and EML.GroupMemberName(unit) or "Unknown"
+end
+
+EML.groupRosterRevision = 0
+
+function EML.OpenMasterLooterMenu(button)
+    if not settingsFrame or not settingsFrame:IsShown() then
+        print("|cffff5555EZMasterLoot:|r Open Settings to change the master looter.")
+        return
+    end
+    if testMode then
+        print("|cffff5555EZMasterLoot:|r Disable test mode before changing group loot settings.")
+        return
+    end
+    if not IsInGroup or not IsInGroup() then
+        print("|cffff5555EZMasterLoot:|r Join a group to choose a master looter.")
+        return
+    end
+    if not UnitIsGroupLeader or not UnitIsGroupLeader("player") then
+        print("|cffff5555EZMasterLoot:|r Only the group leader can change the master looter.")
+        return
+    end
+    if InCombatLockdown and InCombatLockdown() then
+        print("|cffff5555EZMasterLoot:|r Change the master looter outside combat.")
+        return
+    end
+    if not MenuUtil or type(MenuUtil.CreateContextMenu) ~= "function" then
+        print("|cffff5555EZMasterLoot:|r The group selection menu is unavailable.")
+        return
+    end
+    local units = {}
+    if IsInRaid and IsInRaid() then
+        local count = GetNumGroupMembers and GetNumGroupMembers() or 0
+        for i = 1, count do units[#units + 1] = "raid" .. i end
+    else
+        units[1] = "player"
+        local count = GetNumSubgroupMembers and GetNumSubgroupMembers()
+            or (GetNumGroupMembers and math.max(0, GetNumGroupMembers() - 1)) or 0
+        for i = 1, count do units[#units + 1] = "party" .. i end
+    end
+    local members, nameCounts = {}, {}
+    for _, unit in ipairs(units) do
+        local name = EML.GroupMemberName(unit)
+        if name then
+            local guid = UnitGUID and UnitGUID(unit)
+            if not IsReadable(guid) then guid = nil end
+            members[#members + 1] = {unit = unit, name = name, guid = guid}
+            local key = string.lower(name)
+            nameCounts[key] = (nameCounts[key] or 0) + 1
+        end
+    end
+    if #members == 0 then
+        print("|cffff5555EZMasterLoot:|r No readable group members are available.")
+        return
+    end
+    table.sort(members, function(a, b) return string.lower(a.name) < string.lower(b.name) end)
+    local classes = RosterClasses()
+    local rosterRevision = EML.groupRosterRevision
+    MenuUtil.CreateContextMenu(button, function(_, root)
+        root:SetScrollMode(240)
+        for _, member in ipairs(members) do
+            local selected = member
+            root:CreateButton(ColorPlayerName(selected.name, PlusClass(classes, selected.name)), function()
+                if not settingsFrame:IsShown() or testMode or not IsInGroup or not IsInGroup()
+                    or not UnitIsGroupLeader or not UnitIsGroupLeader("player") then
+                    print("|cffff5555EZMasterLoot:|r Group settings changed; reopen the master looter menu.")
+                    return
+                end
+                if InCombatLockdown and InCombatLockdown() then
+                    print("|cffff5555EZMasterLoot:|r Change the master looter outside combat.")
+                    return
+                end
+                local guid = UnitGUID and UnitGUID(selected.unit)
+                if rosterRevision ~= EML.groupRosterRevision or EML.GroupMemberName(selected.unit) ~= selected.name
+                    or (selected.guid and (not IsReadable(guid) or guid ~= selected.guid)) then
+                    print("|cffff5555EZMasterLoot:|r The group roster changed; choose the master looter again.")
+                    return
+                end
+                if nameCounts[string.lower(selected.name)] ~= 1 then
+                    print("|cffff5555EZMasterLoot:|r This group member's name is ambiguous; use the game's loot settings.")
+                    return
+                end
+                local modern = C_PartyInfo and C_PartyInfo.SetLootMethod
+                local legacy = SetLootMethod
+                local ok, result
+                if type(modern) == "function" then
+                    local method = Enum and Enum.LootMethod and Enum.LootMethod.Masterlooter or 2
+                    ok, result = pcall(modern, method, selected.name)
+                elseif type(legacy) == "function" then
+                    ok, result = pcall(legacy, "master", selected.name)
+                else
+                    print("|cffff5555EZMasterLoot:|r Changing the loot method is unavailable.")
+                    return
+                end
+                if not ok then
+                    print("|cffff5555EZMasterLoot:|r Could not change the master looter: " .. tostring(result))
+                elseif not IsReadable(result) or (type(modern) == "function" and result ~= true and result ~= false) then
+                    print("|cffff5555EZMasterLoot:|r The game did not confirm the master looter change; verify loot settings.")
+                elseif result == false then
+                    print("|cffff5555EZMasterLoot:|r The game rejected the master looter change.")
+                else
+                    print("|cff33ff99EZMasterLoot:|r Master loot requested for " .. selected.name
+                        .. ". Verify the group loot setting.")
+                    settingsFrame.updateMasterLooter()
+                end
+            end)
+        end
+    end)
 end
 
 local function RequestAward(slot, target, action)
@@ -1217,10 +1875,253 @@ local function RequestAward(slot, target, action)
     dialog:Show()
 end
 
+local function RunItemAction(slot, actionIndex, validate)
+    if not rollCopies.SlotMatches(slot) then
+        print("|cffff5555EZMasterLoot:|r This loot slot changed; reopen the loot window and verify the item.")
+        return
+    end
+    local action = itemActions[actionIndex]
+    local setting = actionIndex == 3 and "bankCharacter" or (actionIndex == 4 and "disenchanterCharacter")
+    if not setting then
+        action[6](slot)
+        return
+    end
+    local target = EZMasterLootDB[setting]
+    if target == "" then
+        print("|cffff5555EZMasterLoot:|r Set a " ..
+            (actionIndex == 3 and "bank character" or "disenchanter") .. " in Settings first.")
+        return
+    end
+    RequestAward(slot, target, function()
+        if validate and not validate() then
+            print("|cffff5555EZMasterLoot:|r This loot selection is no longer available.")
+            return
+        end
+        if EZMasterLootDB[setting] ~= target then
+            print("|cffff5555EZMasterLoot:|r The configured recipient changed; choose the award again.")
+            return
+        end
+        action[6](slot)
+    end)
+end
+
+local function NativeLootSelection(owner)
+    local frame = _G.LootFrame
+    if testMode or not currentCorpseID or not frame or owner ~= frame.selectedLootFrame
+        or not IsMasterLooter() then return nil end
+    local slot, link = frame.selectedSlot, frame.selectedItemLink
+    if not IsReadable(slot) or type(slot) ~= "number" or slot < 1 or slot ~= math.floor(slot)
+        or not IsReadable(link) or type(link) ~= "string" or link == "" then return nil end
+    for _, data in ipairs(lootSlots) do
+        if data.slot == slot and data.link == link then
+            return {slot = slot, link = link, source = data.source, corpse = currentCorpseID,
+                revision = lootRevision, nativeRevision = nativeLootRevision}
+        end
+    end
+end
+
+local function NativeLootSelectionValid(owner, selection)
+    local current = NativeLootSelection(owner)
+    if not current or current.slot ~= selection.slot or current.link ~= selection.link
+        or current.source ~= selection.source
+        or current.corpse ~= selection.corpse or current.revision ~= selection.revision
+        or current.nativeRevision ~= selection.nativeRevision then return false end
+    if type(GetLootSlotLink) ~= "function" then return false end
+    local ok, link = pcall(GetLootSlotLink, selection.slot)
+    return ok and IsReadable(link) and link == selection.link
+        and (not selection.source or LootSource(selection.slot) == selection.source)
+end
+
+local function AddNativeLootMenu(owner, root)
+    local selection = NativeLootSelection(owner)
+    if not selection or not NativeLootSelectionValid(owner, selection) then return end
+    root:CreateDivider()
+    for index, action in ipairs(itemActions) do
+        local actionIndex = index
+        local label = string.format("|cff%02x%02x%02x%s|r",
+            math.floor(action[3] * 255 + 0.5), math.floor(action[4] * 255 + 0.5),
+            math.floor(action[5] * 255 + 0.5), action[1])
+        root:CreateButton(label, function()
+            if not NativeLootSelectionValid(owner, selection) then
+                print("|cffff5555EZMasterLoot:|r This loot selection is no longer available.")
+                return
+            end
+            activeTab = "loot"
+            if actionIndex > 2 or EZMasterLootDB.showOnMenuRoll then mainFrame:Show() end
+            TrackItem(selection.slot)
+            EML.Refresh()
+            RunItemAction(selection.slot, actionIndex, function()
+                return NativeLootSelectionValid(owner, selection)
+            end)
+        end)
+    end
+end
+
+local nativeLootMenuRegistered = false
+local function RegisterNativeLootMenu()
+    if nativeLootMenuRegistered then return end
+    if not Menu or type(Menu.ModifyMenu) ~= "function" then
+        print("|cffff5555EZMasterLoot:|r Default loot menu integration is unavailable on this client.")
+        return
+    end
+    Menu.ModifyMenu("MENU_GROUP_LOOT", AddNativeLootMenu)
+    nativeLootMenuRegistered = true
+end
+
+local function AbandonNativeAward()
+    if nativeAward.context and nativeAward.context.attempt then
+        print("|cffff5555EZMasterLoot:|r Could not confirm the native loot assignment; history was not updated.")
+        rollCopies.Invalidate(nativeAward.context.roll)
+    end
+    nativeAward.context = nil
+    if mainFrame and mainFrame:IsShown() then EML.Refresh() end
+end
+
+local function FinishNativeAward(context)
+    local attempt = context.attempt
+    if not attempt or not context.cleared or not attempt.name then return end
+    local roll, method
+    if context.rollHistory then
+        for _, entry in ipairs(context.rollHistory.entries) do
+            if SameName(entry.name, attempt.name) then
+                roll, method = entry.value, context.rollHistory.kind
+                break
+            end
+        end
+    end
+    nativeAward.context = nil
+    if context.roll and rollCopies.WasAwarded(context.roll, attempt.name) then
+        print("|cffffcc66EZMasterLoot:|r This player already received a copy from this roll; verify the assignment.")
+    end
+    rollCopies.Mark(context.roll, attempt.name)
+    if method == "MS" and context.rollHistory.plusEnabled then RecordMSAward(attempt.name) end
+    AddHistory({
+        item = context.selection.link, recipient = attempt.name, method = method or "Assigned", roll = roll,
+        time = date("%m-%d %H:%M"), rollHistory = context.rollHistory,
+    })
+    if mainFrame and mainFrame:IsShown() then EML.Refresh() end
+end
+
+local function NativeAwardEvent(event, slot)
+    if event == "OPEN_MASTER_LOOT_LIST" then
+        AbandonNativeAward()
+        local frame = _G.LootFrame
+        local selection = frame and NativeLootSelection(frame.selectedLootFrame)
+        if not selection or not NativeLootSelectionValid(frame.selectedLootFrame, selection) then
+            if not testMode and currentCorpseID then
+                print("|cffff5555EZMasterLoot:|r Could not track this native loot selection.")
+            end
+            return
+        end
+        local roll = rollCopies.Resolve(selection.slot)
+        local pending = pendingAwards[selection.slot] or rollCopies.pending[selection.slot]
+        if roll then
+            for _, award in pairs(rollCopies.pending) do
+                if award.roll == roll then pending = award; break end
+            end
+        end
+        if pending then
+            print("|cffff5555EZMasterLoot:|r An addon award for this item is awaiting confirmation.")
+            return
+        end
+        nativeAward.context = {
+            selection = selection, owner = frame.selectedLootFrame, roll = roll,
+            rollHistory = SnapshotRoll(roll),
+        }
+    elseif event == "LOOT_SLOT_CLEARED" then
+        local context = nativeAward.context
+        if context and IsReadable(slot) and slot == context.selection.slot
+            and currentCorpseID == context.selection.corpse then
+            if not context.attempt then
+                context.roll = rollCopies.Resolve(slot)
+                context.rollHistory = SnapshotRoll(context.roll)
+            end
+            context.cleared, context.clearedAt = true, GetTime()
+            FinishNativeAward(context)
+        end
+    elseif event == "LOOT_CLOSED" then
+        if nativeAward.context then nativeAward.context.closedAt = GetTime() end
+    elseif event == "LOOT_OPENED" or event == "LOOT_READY" then
+        local context = nativeAward.context
+        if context and context.selection.corpse ~= currentCorpseID then AbandonNativeAward() end
+    end
+end
+
+local function NativeAwardSelected(candidate, name)
+    local context, frame = nativeAward.context, _G.MasterLooterFrame
+    if not context or testMode or not frame or not IsReadable(candidate) or type(candidate) ~= "number"
+        or not IsReadable(name) or type(name) ~= "string" or name == ""
+        or not IsReadable(frame.slot) or frame.slot ~= context.selection.slot
+        or not IsReadable(frame.candidateId) or frame.candidateId ~= candidate then return end
+    if context.cleared then
+        if GetTime() - context.clearedAt > 1 then return end
+    elseif not NativeLootSelectionValid(context.owner, context.selection) then
+        return
+    else
+        context.roll = rollCopies.Resolve(context.selection.slot)
+        context.rollHistory = SnapshotRoll(context.roll)
+    end
+    context.selected = {id = candidate, name = name}
+    if context.attempt and context.attempt.id == candidate then
+        context.attempt.name = name
+        FinishNativeAward(context)
+    end
+end
+
+local function NativeAwardGiven()
+    local context, frame = nativeAward.context, _G.MasterLooterFrame
+    if not context or testMode or not frame or not IsReadable(frame.slot)
+        or frame.slot ~= context.selection.slot or not IsReadable(frame.candidateId)
+        or type(frame.candidateId) ~= "number" then return end
+    if context.attempt then
+        print("|cffff5555EZMasterLoot:|r Could not track a repeated native loot assignment.")
+        AbandonNativeAward()
+        return
+    end
+    if context.cleared then
+        if GetTime() - context.clearedAt > 1 then return end
+    elseif not NativeLootSelectionValid(context.owner, context.selection) then
+        print("|cffff5555EZMasterLoot:|r Could not track the changed native loot selection.")
+        nativeAward.context = nil
+        return
+    else
+        context.roll = rollCopies.Resolve(context.selection.slot)
+        context.rollHistory = SnapshotRoll(context.roll)
+    end
+    context.attempt = {id = frame.candidateId, started = GetTime()}
+    if context.selected and context.selected.id == frame.candidateId then
+        context.attempt.name = context.selected.name
+    end
+    FinishNativeAward(context)
+end
+
+local function UpdateNativeAward()
+    local context = nativeAward.context
+    if not context then return end
+    local now = GetTime()
+    if context.attempt and now - context.attempt.started >= 10 then
+        AbandonNativeAward()
+    elseif not context.attempt and context.closedAt and now - context.closedAt >= 2 then
+        AbandonNativeAward()
+    end
+end
+
+local function RegisterNativeAwardTracking()
+    if nativeAward.registered then return end
+    if type(hooksecurefunc) ~= "function" or type(MasterLooterFrame_SelectLootRecipient) ~= "function"
+        or type(MasterLooterFrame_GiveMasterLoot) ~= "function" then
+        print("|cffff5555EZMasterLoot:|r Native loot assignment tracking is unavailable on this client.")
+        return
+    end
+    hooksecurefunc("MasterLooterFrame_SelectLootRecipient", NativeAwardSelected)
+    hooksecurefunc("MasterLooterFrame_GiveMasterLoot", NativeAwardGiven)
+    nativeAward.registered = true
+end
+
 local function CreateSettings()
     if settingsFrame then return end
     settingsFrame = CreateFrame("Frame", "EZMasterLootSettings", UIParent)
-    settingsFrame:SetSize(400, 503)
+    settingsFrame:SetSize(400, 591)
     settingsFrame:SetPoint("CENTER")
     settingsFrame:SetFrameStrata("DIALOG")
     settingsFrame:EnableMouse(true)
@@ -1248,7 +2149,7 @@ local function CreateSettings()
     settingsSection("LOOT DISTRIBUTION", -64)
     settingsSection("ROLLS & STANDINGS", -174)
     settingsSection("WOW LOOT SETTINGS", -258)
-    settingsSection("DISPLAY & HISTORY", -330)
+    settingsSection("DISPLAY & HISTORY", -362)
 
     local function settingsLabel(label, y)
         local title = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -1318,9 +2219,21 @@ local function CreateSettings()
         if saveDuration() then self:ClearFocus() end
     end)
 
+    settingsLabel("Master looter", -278)
+    local masterButton = CreateActionButton(settingsFrame)
+    settingsFrame.masterLooterButton = masterButton
+    masterButton:SetPoint("TOPLEFT", 188, -278)
+    masterButton.text:SetWidth(182)
+    masterButton.text:SetWordWrap(false)
+    settingsFrame.updateMasterLooter = function()
+        ConfigureActionButton(masterButton, {EML.CurrentMasterLooter(), nil, 1, 0.78, 0.43}, 194, 24,
+            "Choose a group member and switch to master loot", function() EML.OpenMasterLooterMenu(masterButton) end)
+    end
+    settingsFrame.updateMasterLooter()
+
     local thresholdLabel = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    thresholdLabel:SetPoint("TOPLEFT", 18, -278)
-    thresholdLabel:SetText("Loot threshold (group)")
+    thresholdLabel:SetPoint("TOPLEFT", 18, -310)
+    thresholdLabel:SetText("Loot threshold")
 
     local thresholds = {
         {name = "Poor", value = 0, r = 0.62, g = 0.62, b = 0.62},
@@ -1347,7 +2260,7 @@ local function CreateSettings()
                 print("|cffff5555EZMasterLoot:|r SetLootThreshold API not available")
             end
         end)
-        btn:SetPoint("TOPLEFT", 18 + (i - 1) * 73, -296)
+        btn:SetPoint("TOPLEFT", 18 + (i - 1) * 73, -328)
         settingsFrame.thresholdButtons[i] = btn
     end
 
@@ -1366,39 +2279,66 @@ local function CreateSettings()
     settingsLabel("Confirm awards (GIVE, BANK, DE)", -140)
     updateConfirmButton()
 
-    local motionButton = CreateActionButton(settingsFrame)
-    settingsFrame.motionButton = motionButton
-    motionButton:SetPoint("TOPLEFT", 330, -350)
-    local function updateMotionButton()
-        ConfigureActionButton(motionButton,
-            {EZMasterLootDB.visualMotion and "ON" or "OFF", nil, 1, 0.78, 0.43}, 52, 22,
-            "Toggle the animated winner highlight", function()
-                EZMasterLootDB.visualMotion = not EZMasterLootDB.visualMotion
-                if not EZMasterLootDB.visualMotion and mainFrame and mainFrame.winnerGlow then
-                    mainFrame.winnerGlow.animation:Stop()
-                    mainFrame.winnerGlow:Hide()
-                end
-                updateMotionButton()
+    local showOnLootButton = CreateActionButton(settingsFrame)
+    settingsFrame.showOnLootButton = showOnLootButton
+    showOnLootButton:SetPoint("TOPLEFT", 330, -382)
+    local function updateShowOnLootButton()
+        ConfigureActionButton(showOnLootButton,
+            {EZMasterLootDB.showOnLoot and "ON" or "OFF", nil, 1, 0.78, 0.43}, 52, 22,
+            "Automatically show the addon window when master loot opens", function()
+                EZMasterLootDB.showOnLoot = not EZMasterLootDB.showOnLoot
+                updateShowOnLootButton()
             end)
     end
-    settingsFrame.updateMotionButton = updateMotionButton
-    settingsLabel("Subtle winner animation", -350)
-    updateMotionButton()
+    settingsFrame.updateShowOnLootButton = updateShowOnLootButton
+    settingsLabel("Automatically open when looting", -382)
+    updateShowOnLootButton()
+
+    local showOnMenuRollButton = CreateActionButton(settingsFrame)
+    settingsFrame.showOnMenuRollButton = showOnMenuRollButton
+    showOnMenuRollButton:SetPoint("TOPLEFT", 330, -410)
+    local function updateShowOnMenuRollButton()
+        ConfigureActionButton(showOnMenuRollButton,
+            {EZMasterLootDB.showOnMenuRoll and "ON" or "OFF", nil, 1, 0.78, 0.43}, 52, 22,
+            "Show the addon window when starting MS or OS from the default loot menu", function()
+                EZMasterLootDB.showOnMenuRoll = not EZMasterLootDB.showOnMenuRoll
+                updateShowOnMenuRollButton()
+            end)
+    end
+    settingsFrame.updateShowOnMenuRollButton = updateShowOnMenuRollButton
+    settingsLabel("Automatically open when rolling", -410)
+    updateShowOnMenuRollButton()
 
     local keepOpenButton = CreateActionButton(settingsFrame)
     settingsFrame.keepOpenButton = keepOpenButton
-    keepOpenButton:SetPoint("TOPLEFT", 330, -378)
+    keepOpenButton:SetPoint("TOPLEFT", 330, -438)
     local function updateKeepOpenButton()
         ConfigureActionButton(keepOpenButton,
-            {EZMasterLootDB.keepOpenAfterLoot and "ON" or "OFF", nil, 1, 0.78, 0.43}, 52, 22,
-            "Keep the addon window open after leaving loot", function()
+            {EZMasterLootDB.keepOpenAfterLoot and "OFF" or "ON", nil, 1, 0.78, 0.43}, 52, 22,
+            "Close the addon window when looting ends", function()
                 EZMasterLootDB.keepOpenAfterLoot = not EZMasterLootDB.keepOpenAfterLoot
                 updateKeepOpenButton()
             end)
     end
     settingsFrame.updateKeepOpenButton = updateKeepOpenButton
-    settingsLabel("Keep window open after looting", -378)
+    settingsLabel("Automatically Close", -438)
     updateKeepOpenButton()
+
+    local activeRollBarButton = CreateActionButton(settingsFrame)
+    settingsFrame.activeRollBarButton = activeRollBarButton
+    activeRollBarButton:SetPoint("TOPLEFT", 330, -466)
+    local function updateActiveRollBarButton()
+        ConfigureActionButton(activeRollBarButton,
+            {EZMasterLootDB.showActiveRollBar and "ON" or "OFF", nil, 1, 0.78, 0.43}, 52, 22,
+            "Show the movable active-roll bar", function()
+                EZMasterLootDB.showActiveRollBar = not EZMasterLootDB.showActiveRollBar
+                updateActiveRollBarButton()
+                EML.UpdateActiveRollBar()
+            end)
+    end
+    settingsFrame.updateActiveRollBarButton = updateActiveRollBarButton
+    settingsLabel("Minibar", -466)
+    updateActiveRollBarButton()
 
     local plusButton = CreateActionButton(settingsFrame)
     settingsFrame.plusEnabledButton = plusButton
@@ -1422,7 +2362,7 @@ local function CreateSettings()
     settingsLabel("Enable MS>OS+1", -222)
     updatePlusButton()
 
-    local recentLimit = settingsField("Recent loot awards (1-200)", "recentLootLimit", -406, 82)
+    local recentLimit = settingsField("Recent loot listings", "recentLootLimit", -494, 82)
     recentLimit:SetScript("OnEditFocusLost", function(self)
         self.border:SetColorTexture(0.25, 0.27, 0.30, 1)
     end)
@@ -1430,7 +2370,7 @@ local function CreateSettings()
         local text = recentLimit:GetText()
         local value = text:match("^%s*%d+%s*$") and tonumber(text)
         if not ValidRecentLootLimit(value) then
-            print("|cffff5555EZMasterLoot:|r Recent loot awards must be a whole number between 1 and 200.")
+            print("|cffff5555EZMasterLoot:|r Recent loot listings must be a whole number between 1 and 200.")
             return nil
         end
         return value
@@ -1445,10 +2385,10 @@ local function CreateSettings()
     end)
 
     local instantHelp = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    instantHelp:SetPoint("TOPLEFT", 18, -448)
-    instantHelp:SetText("Toggles and loot threshold apply immediately.")
+    instantHelp:SetPoint("TOPLEFT", 18, -536)
+    instantHelp:SetText("Toggles and group loot settings apply immediately.")
     local saveHelp = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    saveHelp:SetPoint("TOPLEFT", 18, -463)
+    saveHelp:SetPoint("TOPLEFT", 18, -551)
     saveHelp:SetText("Names: focus loss. Numbers: Enter or Save.")
 
     local save = CreateActionButton(settingsFrame)
@@ -1481,9 +2421,12 @@ function EML.ToggleSettings()
     settingsFrame.durationEdit:SetText(tostring(EZMasterLootDB.rollSeconds))
     settingsFrame.recentLimitEdit:SetText(tostring(EZMasterLootDB.recentLootLimit))
     settingsFrame.updateConfirmButton()
-    settingsFrame.updateMotionButton()
+    settingsFrame.updateShowOnLootButton()
+    settingsFrame.updateShowOnMenuRollButton()
     settingsFrame.updateKeepOpenButton()
+    settingsFrame.updateActiveRollBarButton()
     settingsFrame.updatePlusButton()
+    settingsFrame.updateMasterLooter()
     if settingsFrame:IsShown() then settingsFrame:Hide() else settingsFrame:Show() end
 end
 
@@ -1495,7 +2438,9 @@ local function ClearRows()
     end
     if rowsFrame.children then
         for _, child in ipairs(rowsFrame.children) do
-            if activeTab ~= "history" or child ~= mainFrame.historySearch then
+            if (activeTab ~= "history" or child ~= mainFrame.historySearch)
+                and (activeTab ~= "rules"
+                    or (child ~= mainFrame.lootRulesEdit and child ~= mainFrame.discordLinkEdit)) then
                 child:Hide()
             end
             child:ClearAllPoints()
@@ -1654,6 +2599,36 @@ local function ShowHistoryItemTooltip(frame, item, summary)
     GameTooltip:Show()
 end
 
+local function CreateDeleteButton(parent)
+    local button = CreateFrame("Button", nil, parent)
+    button:SetSize(20, 20)
+    button:SetPoint("RIGHT", parent, "RIGHT", -3, 0)
+    button:SetFrameLevel(parent:GetFrameLevel() + 2)
+    local highlight = button:CreateTexture(nil, "HIGHLIGHT")
+    highlight:SetAllPoints()
+    highlight:SetColorTexture(1, 0.3, 0.25, 0.15)
+    button.icon = button:CreateTexture(nil, "ARTWORK")
+    button.icon:SetSize(14, 14)
+    button.icon:SetPoint("CENTER")
+    button.icon:SetTexture("Interface\\AddOns\\" .. ADDON .. "\\media\\trash.tga")
+    button.icon:SetVertexColor(0.65, 0.68, 0.72)
+    button:SetScript("OnEnter", function(self)
+        self.icon:SetVertexColor(1, 0.47, 0.40)
+        if mainFrame.historyRollTooltip then
+            mainFrame.historyRollTooltip:Hide()
+            mainFrame.historyRollTooltip.owner = nil
+        end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(self.tooltip)
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", function(self)
+        self.icon:SetVertexColor(0.65, 0.68, 0.72)
+        GameTooltip:Hide()
+    end)
+    return button
+end
+
 local function CreateHistoryPlayerRow()
     local row = CreateFrame("Button", nil, rowsFrame)
     row.historyPlayer = true
@@ -1668,18 +2643,19 @@ local function CreateHistoryPlayerRow()
     row.disclosure:SetTextColor(1, 0.78, 0.43)
     row.text = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     row.text:SetPoint("LEFT", 25, 0)
-    row.text:SetWidth(232)
+    row.text:SetWidth(205)
     row.text:SetJustifyH("LEFT")
     row.text:SetWordWrap(false)
     row.count = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    row.count:SetPoint("RIGHT", -10, 0)
+    row.count:SetPoint("RIGHT", -32, 0)
     row.count:SetWidth(95)
     row.count:SetJustifyH("RIGHT")
     row.count:SetTextColor(1, 0.78, 0.43)
     row.countBadge = row:CreateTexture(nil, "ARTWORK")
-    row.countBadge:SetPoint("RIGHT", -5, 0)
+    row.countBadge:SetPoint("RIGHT", -27, 0)
     row.countBadge:SetSize(98, 18)
     row.countBadge:SetColorTexture(0.28, 0.22, 0.13, 0.65)
+    row.deleteButton = CreateDeleteButton(row)
     row:RegisterForClicks("LeftButtonUp")
     return row
 end
@@ -1699,6 +2675,7 @@ local function CreateHistorySearch()
         if historySearch ~= text then
             historySearch = text
             historyCollapsedItems = {}
+            historyDelete = nil
             EML.Refresh()
             mainFrame.scroll:SetVerticalScroll(0)
         end
@@ -2049,7 +3026,77 @@ local function UpdateRollBar(bar, roll, now)
     bar:SetWidth(math.max(0.01, 353 * fraction))
 end
 
+local function HistoryItemKey(entry)
+    local item = tostring(entry.item or "Unknown item")
+    local itemID = item:match("|Hitem:(%d+)")
+    return itemID and ("id:" .. itemID) or ("name:" .. item), itemID
+end
+
+local function RequestHistoryDelete(playerKey, itemKey, entries, record)
+    local records = {}
+    for _, entry in ipairs(entries) do records[entry] = true end
+    historyDelete = {playerKey = playerKey, itemKey = itemKey, record = record, records = records, count = #entries}
+    GameTooltip:Hide()
+    EML.Refresh()
+end
+
+local function HistoryDeleteMatches(request, entry)
+    return (not request.record or request.record == entry)
+        and (not request.playerKey or string.lower(tostring(entry.recipient or "Unknown")) == request.playerKey)
+        and (not request.itemKey or HistoryItemKey(entry) == request.itemKey)
+end
+
+local function AddHistoryDeleteControls(y, playerKey, itemKey, record)
+    local request = historyDelete
+    if not request or request.playerKey ~= playerKey or request.itemKey ~= itemKey or request.record ~= record then
+        return y
+    end
+    local scope = itemKey and (playerKey and "this player's item" or "this item (all players)") or "this player"
+    local prompt = record and "Delete this award?"
+        or ("Delete " .. request.count .. (request.count == 1 and " award for " or " awards for ") .. scope .. "?")
+    AddHint(prompt, y)
+    y = y - 22
+    local confirm = AddActionButton("historyDeleteConfirm", {"DELETE", nil, 1, 0.47, 0.40}, 86, 22,
+        "Permanently delete these history awards", function()
+            if historyDelete ~= request or activeTab ~= "history" or not mainFrame:IsShown() then
+                print("|cffff5555EZMasterLoot:|r History changed; select the delete icon again.")
+                return
+            end
+            local count, changed = 0, false
+            for _, entry in ipairs(EZMasterLootDB.history) do
+                if HistoryDeleteMatches(request, entry) then
+                    count = count + 1
+                    if not request.records[entry] then changed = true end
+                end
+            end
+            if changed or count ~= request.count then
+                historyDelete = nil
+                print("|cffff5555EZMasterLoot:|r History changed; select the delete icon again.")
+                EML.Refresh()
+                return
+            end
+            for i = #EZMasterLootDB.history, 1, -1 do
+                if HistoryDeleteMatches(request, EZMasterLootDB.history[i]) then
+                    table.remove(EZMasterLootDB.history, i)
+                end
+            end
+            historyDelete = nil
+            EML.Refresh()
+        end)
+    confirm:SetPoint("TOPLEFT", rowsFrame, "TOPLEFT", 10, y)
+    local cancel = AddActionButton("historyDeleteCancel", {"CANCEL", nil, 0.65, 0.68, 0.72}, 70, 22,
+        "Cancel deleting history", function()
+            if historyDelete ~= request then return end
+            historyDelete = nil
+            EML.Refresh()
+        end)
+    cancel:SetPoint("TOPLEFT", rowsFrame, "TOPLEFT", 102, y)
+    return y - 28
+end
+
 local function AddHistoryItems(items, y, classes, playerClass, itemSearch)
+    local deletePlayerKey
+    if not itemSearch then deletePlayerKey = historyExpandedPlayer end
     for _, group in ipairs(items) do
         local selectedGroup = group
         local selected = (itemSearch and not historyCollapsedItems[group.key])
@@ -2063,11 +3110,14 @@ local function AddHistoryItems(items, y, classes, playerClass, itemSearch)
             r.icon:ClearAllPoints()
             r.icon:SetSize(20, 20)
             r.icon:SetPoint("LEFT", 21, 0)
+            r.trackingLabel:ClearAllPoints()
+            r.trackingLabel:SetPoint("RIGHT", -28, 0)
+            r.deleteButton = CreateDeleteButton(r)
             return r
         end)
         row:SetSize(353, 22)
         row:SetPoint("TOPLEFT", 6, y)
-        row.text:SetWidth(216)
+        row.text:SetWidth(200)
         row.text:SetWordWrap(false)
         row.text:ClearAllPoints()
         row.text:SetPoint("LEFT", row.icon, "RIGHT", 6, 0)
@@ -2086,6 +3136,7 @@ local function AddHistoryItems(items, y, classes, playerClass, itemSearch)
         row.trackingLabel:Show()
         row:SetScript("OnClick", function(_, button)
             if button == "LeftButton" then
+                historyDelete = nil
                 if itemSearch then
                     historyCollapsedItems[selectedGroup.key] = selected and true or nil
                 elseif selected then
@@ -2096,11 +3147,17 @@ local function AddHistoryItems(items, y, classes, playerClass, itemSearch)
                 EML.Refresh()
             end
         end)
+        row.deleteButton.tooltip = itemSearch and "Delete this item's history for all players"
+            or "Delete this player's history for this item"
+        row.deleteButton:SetScript("OnClick", function()
+            RequestHistoryDelete(deletePlayerKey, selectedGroup.key, selectedGroup.entries)
+        end)
         row:SetScript("OnEnter", function(self)
             ShowHistoryItemTooltip(self, selectedGroup.item, summary)
         end)
         row:SetScript("OnLeave", function() GameTooltip:Hide() end)
         y = y - 26
+        y = AddHistoryDeleteControls(y, deletePlayerKey, selectedGroup.key)
 
         if selected then
             for _, entry in ipairs(group.entries) do
@@ -2128,8 +3185,9 @@ local function AddHistoryItems(items, y, classes, playerClass, itemSearch)
                     r.method:SetWordWrap(false)
                     r.roll = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                     r.roll:SetPoint("LEFT", 245, 0)
-                    r.roll:SetWidth(88)
+                    r.roll:SetWidth(64)
                     r.roll:SetJustifyH("LEFT")
+                    r.deleteButton = CreateDeleteButton(r)
                     r:EnableMouseWheel(true)
                     r:SetScript("OnMouseWheel", function(self, delta)
                         local tooltip = mainFrame.historyRollTooltip
@@ -2156,6 +3214,10 @@ local function AddHistoryItems(items, y, classes, playerClass, itemSearch)
                 SetHistoryMethodBadge(detail.methodBadge, entry.method)
                 detail.roll:SetText(entry.roll and ("Roll: " .. tostring(entry.roll)) or "No roll")
                 local selectedEntry = entry
+                detail.deleteButton.tooltip = "Delete this award only"
+                detail.deleteButton:SetScript("OnClick", function()
+                    RequestHistoryDelete(deletePlayerKey, selectedGroup.key, {selectedEntry}, selectedEntry)
+                end)
                 detail:SetScript("OnEnter", function(self)
                     ShowHistoryRollTooltip(self, selectedEntry, classes)
                 end)
@@ -2167,6 +3229,7 @@ local function AddHistoryItems(items, y, classes, playerClass, itemSearch)
                     end
                 end)
                 y = y - 26
+                y = AddHistoryDeleteControls(y, deletePlayerKey, selectedGroup.key, selectedEntry)
             end
             y = y - 5
         end
@@ -2174,12 +3237,237 @@ local function AddHistoryItems(items, y, classes, playerClass, itemSearch)
     return y
 end
 
+local function RefreshHistory(y, classes)
+    local players, playerNames, playerEntries, playerClasses, items, itemByKey = {}, {}, {}, {}, {}, {}
+    local allPlayerNames = {}
+    local searchItems, searchItemByKey = {}, {}
+    local query = string.lower(historySearch)
+    local function AddEntryToItem(groups, groupsByKey, entry)
+        local item = tostring(entry.item or "Unknown item")
+        local key, itemID = HistoryItemKey(entry)
+        local group = groupsByKey[key]
+        if not group then
+            group = {key = key, item = item, itemID = itemID, entries = {}}
+            groupsByKey[key] = group
+            groups[#groups + 1] = group
+        end
+        group.entries[#group.entries + 1] = entry
+        return group
+    end
+    for _, entry in ipairs(EZMasterLootDB.history) do
+        local player = tostring(entry.recipient or "Unknown")
+        local playerKey = string.lower(player)
+        local class = PlayerClass(classes, player, entry)
+        if not class then
+            class = PlusClass(classes, player)
+            if class then entry.class = class end
+        end
+        if class and not playerClasses[playerKey] then playerClasses[playerKey] = class end
+        if not allPlayerNames[playerKey] then
+            allPlayerNames[playerKey] = player
+        end
+        if query ~= "" then
+            local group = AddEntryToItem(searchItems, searchItemByKey, entry)
+            local itemName = tostring(entry.item or "Unknown item"):gsub("|c%x%x%x%x%x%x%x%x", "")
+                :gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1")
+            if string.find(string.lower(itemName), query, 1, true) then group.matches = true end
+        end
+        if string.find(playerKey, query, 1, true) then
+            if not playerNames[playerKey] then
+                playerNames[playerKey] = player
+                playerEntries[playerKey] = {}
+                players[#players + 1] = playerKey
+            end
+            playerEntries[playerKey][#playerEntries[playerKey] + 1] = entry
+        end
+    end
+    table.sort(players)
+    if historyExpandedPlayer and not allPlayerNames[historyExpandedPlayer] then
+        historyExpandedPlayer, historyItem = nil, nil
+    end
+    for _, group in ipairs(searchItems) do
+        if group.matches then
+            items[#items + 1] = group
+            itemByKey[group.key] = group
+        end
+    end
+    local itemSearch = #items > 0
+    if not itemSearch and historyExpandedPlayer then
+        for _, entry in ipairs(playerEntries[historyExpandedPlayer] or {}) do
+            AddEntryToItem(items, itemByKey, entry)
+        end
+    end
+    if not itemSearch and historyItem and not itemByKey[historyItem] then historyItem = nil end
+
+    AddLabel(rowsFrame, "LOOT HISTORY", y, "GameFontHighlight")
+    local clearBtn = AddActionButton("historyClear", {"CLEAR", nil, 1, 0.47, 0.40}, 115, 22,
+        "Clear all loot history", function()
+        EZMasterLootDB.history = {}
+        historyExpandedPlayer, historyItem = nil, nil
+        historySearch = ""
+        historyDelete = nil
+        EML.Refresh()
+    end)
+    clearBtn:SetPoint("TOPLEFT", rowsFrame, "TOPLEFT", 250, y)
+    y = y - 28
+
+    local search = AcquireRow("historySearch", CreateHistorySearch)
+    mainFrame.historySearch = search
+    search:SetPoint("TOPLEFT", rowsFrame, "TOPLEFT", 5, y)
+    if search:GetText() ~= historySearch then search:SetText(historySearch) end
+    if historySearch == "" then search.placeholder:Show() else search.placeholder:Hide() end
+    y = y - 28
+    y = AddRecentHistory(y, playerClasses, itemSearch)
+
+    if #EZMasterLootDB.history == 0 then
+        AddHint("No loot history yet. Award loot to build your history.", y)
+        y = y - 24
+    elseif itemSearch then
+        AddHint("Use trash icons to delete; hover awards to see rolls.", y)
+        y = y - 22
+        y = AddHistoryItems(items, y, classes, nil, true)
+    elseif #players == 0 then
+        AddHint("No matching items or players. Try a different search.", y)
+        y = y - 24
+    else
+        AddHint("Use trash icons to delete; hover awards to see rolls.", y)
+        y = y - 22
+        for _, playerKey in ipairs(players) do
+            local selectedPlayer = playerKey
+            local expanded = playerKey == historyExpandedPlayer
+            local row = AcquireRow("historyPlayerRow", CreateHistoryPlayerRow)
+            row:SetSize(365, 22)
+            row:SetPoint("TOPLEFT", 0, y)
+            row.text:SetText(playerNames[playerKey])
+            SetClassTextColor(row.text, playerClasses[playerKey], 1, 0.82, 0)
+            row.disclosure:SetText(expanded and "-" or "+")
+            local count = #playerEntries[playerKey]
+            row.count:SetText(count .. (count == 1 and " AWARD" or " AWARDS"))
+            SetRowSelected(row, expanded)
+            row:SetScript("OnClick", function(_, button)
+                if button == "LeftButton" then
+                    historyDelete = nil
+                    if historyExpandedPlayer == selectedPlayer then
+                        historyExpandedPlayer = nil
+                    else
+                        historyExpandedPlayer = selectedPlayer
+                    end
+                    historyItem = nil
+                    EML.Refresh()
+                end
+            end)
+            row.deleteButton.tooltip = "Delete this player's loot history"
+            row.deleteButton:SetScript("OnClick", function()
+                RequestHistoryDelete(selectedPlayer, nil, playerEntries[selectedPlayer])
+            end)
+            row:SetScript("OnEnter", function(self)
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:SetText(ColorPlayerName(playerNames[selectedPlayer], playerClasses[selectedPlayer]))
+                GameTooltip:Show()
+            end)
+            row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            y = y - 26
+            y = AddHistoryDeleteControls(y, selectedPlayer, nil)
+            if expanded then y = AddHistoryItems(items, y, classes, playerClasses[playerKey]) end
+        end
+    end
+    return y
+end
+
+local function AddPlusDeleteControls(y, player)
+    local request = confirmDeletePlus
+    if not request or request.player ~= player then return y end
+    AddHint("Delete this player's +1 record? Loot history is kept.", y)
+    y = y - 22
+    local delete = AddActionButton("plusDelete", {"DELETE", nil, 1, 0.47, 0.40}, 70, 22,
+        "Delete this player's +1 record", function()
+            if confirmDeletePlus ~= request or activeTab ~= "plus" or not mainFrame:IsShown()
+                or not EZMasterLootDB.plusEnabled or PlusPlayers() ~= request.players
+                or request.players[request.key] ~= request.player
+                or request.player.name ~= request.name or request.player.count ~= request.count then
+                print("|cffff5555EZMasterLoot:|r This player entry is no longer available or has changed.")
+                if confirmDeletePlus == request then
+                    confirmDeletePlus = nil
+                    EML.Refresh()
+                end
+                return
+            end
+            request.players[request.key] = nil
+            confirmDeletePlus = nil
+            EML.Refresh()
+        end)
+    delete:SetPoint("TOPLEFT", rowsFrame, "TOPLEFT", 4, y)
+    local cancel = AddActionButton("plusDeleteCancel", {"CANCEL", nil, 0.65, 0.68, 0.72}, 70, 22,
+        "Cancel deleting this player record", function()
+            if confirmDeletePlus == request then
+                confirmDeletePlus = nil
+                EML.Refresh()
+            end
+        end)
+    cancel:SetPoint("TOPLEFT", rowsFrame, "TOPLEFT", 80, y)
+    return y - 29
+end
+
+function EML.RenderLootRules(y)
+    AddLabel(rowsFrame, "LOOT RULES", y, "GameFontHighlight")
+    y = y - 25
+    AddHint("Saved automatically. Announcements: 255 bytes maximum.", y)
+    y = y - 26
+
+    local function addField(key, label, title)
+        AddLabel(rowsFrame, label, y, "GameFontHighlightSmall")
+        y = y - 20
+        local input = AcquireRow(key .. "Input", function()
+            local edit = CreateFrame("EditBox", nil, rowsFrame)
+            edit:SetSize(250, 24)
+            edit:SetFontObject("GameFontHighlight")
+            edit:SetTextInsets(8, 8, 0, 0)
+            edit:SetAutoFocus(false)
+            edit:EnableMouse(true)
+            local border = edit:CreateTexture(nil, "BACKGROUND")
+            border:SetAllPoints()
+            border:SetColorTexture(0.25, 0.27, 0.30, 1)
+            local background = edit:CreateTexture(nil, "BACKGROUND", nil, 1)
+            background:SetPoint("TOPLEFT", 1, -1)
+            background:SetPoint("BOTTOMRIGHT", -1, 1)
+            background:SetColorTexture(0.10, 0.11, 0.13, 1)
+            if skinAPI then skinAPI.EditBox(edit) end
+            edit:SetScript("OnTextChanged", function(self) EZMasterLootDB[key] = self:GetText() end)
+            edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+            edit:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+            return edit
+        end)
+        mainFrame[key .. "Edit"] = input
+        input:SetPoint("TOPLEFT", rowsFrame, "TOPLEFT", 4, y)
+        if input:GetText() ~= EZMasterLootDB[key] then input:SetText(EZMasterLootDB[key]) end
+        local announce = AddActionButton(key .. "Announce", {"ANNOUNCE", nil, 1, 0.78, 0.43}, 100, 24,
+            "Announce " .. title .. " in raid chat", function()
+                if activeTab ~= "rules" or not mainFrame:IsShown() then
+                    print("|cffff5555EZMasterLoot:|r Open Loot Rules before announcing.")
+                    return
+                end
+                EML.AnnounceInfo(key, title)
+            end)
+        mainFrame[key .. "AnnounceButton"] = announce
+        announce:SetPoint("TOPLEFT", rowsFrame, "TOPLEFT", 262, y)
+        y = y - 40
+    end
+
+    addField("lootRules", "Loot rules", "loot rules")
+    addField("discordLink", "Discord link", "the Discord link")
+    return y
+end
+
 function EML.Refresh()
     if not mainFrame then CreateMainWindow() end
+    EML.UpdateActiveRollBar()
+    if activeTab ~= "history" then historyDelete = nil end
+    if activeTab ~= "plus" or not EZMasterLootDB.plusEnabled then confirmDeletePlus = nil end
     ClearRows()
     SetHeaderTabSelected(mainFrame.lootTab, activeTab == "loot")
     SetHeaderTabSelected(mainFrame.historyTab, activeTab == "history")
     SetHeaderTabSelected(mainFrame.plusTab, activeTab == "plus")
+    SetHeaderTabSelected(mainFrame.rulesTab, activeTab == "rules")
     local y = -4
     local classes = RosterClasses()
     local dialog = mainFrame.awardConfirmation
@@ -2188,7 +3476,9 @@ function EML.Refresh()
             .. ColorPlayerName(dialog.recipientName, PlusClass(classes, dialog.recipientName)))
     end
     
-    if activeTab == "plus" and not EZMasterLootDB.plusEnabled then
+    if activeTab == "rules" then
+        y = EML.RenderLootRules(y)
+    elseif activeTab == "plus" and not EZMasterLootDB.plusEnabled then
         AddHint("Enable MS>OS+1 in Settings to use saved records.", y)
         y = y - 24
     elseif activeTab == "plus" then
@@ -2209,6 +3499,7 @@ function EML.Refresh()
                         print("|cffff5555EZMasterLoot:|r MS>OS+1 is disabled in Settings.")
                         return
                     end
+                    confirmDeletePlus = nil
                     if confirmClearPlus then
                         if testMode then testPlusPlayers = {} else EZMasterLootDB.plusPlayers = {} end
                         confirmClearPlus = false
@@ -2238,11 +3529,11 @@ function EML.Refresh()
                     r.background:SetColorTexture(0.10, 0.11, 0.13, 0.85)
                     r.text = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
                     r.text:SetPoint("LEFT", 8, 0)
-                    r.text:SetWidth(155)
+                    r.text:SetWidth(133)
                     r.text:SetJustifyH("LEFT")
                     r.text:SetWordWrap(false)
                     r.countBox = r:CreateTexture(nil, "ARTWORK")
-                    r.countBox:SetPoint("LEFT", 169, 0)
+                    r.countBox:SetPoint("LEFT", 147, 0)
                     r.countBox:SetSize(43, 22)
                     r.countBox:SetColorTexture(0.18, 0.16, 0.12, 1)
                     r.plus = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -2250,6 +3541,7 @@ function EML.Refresh()
                     r.plus:SetWidth(43)
                     r.plus:SetWordWrap(false)
                     r.plus:SetTextColor(1, 0.78, 0.43)
+                    r.deleteButton = CreateDeleteButton(r)
                     return r
                 end)
                 row:SetSize(365, 25)
@@ -2257,144 +3549,35 @@ function EML.Refresh()
                 row.text:SetText(selected.name)
                 SetClassTextColor(row.text, PlayerClass(classes, selected.name, selected), 1, 0.82, 0)
                 row.plus:SetText("+" .. selected.count)
+                row.deleteButton.tooltip = "Delete this player's +1 record (loot history is kept)"
+                row.deleteButton:SetScript("OnClick", function()
+                    local players = PlusPlayers()
+                    local key = string.lower(CleanName(selected.name))
+                    if activeTab ~= "plus" or not mainFrame:IsShown() or not EZMasterLootDB.plusEnabled
+                        or players[key] ~= selected then
+                        print("|cffff5555EZMasterLoot:|r This player entry is no longer available.")
+                        return
+                    end
+                    confirmClearPlus = false
+                    confirmDeletePlus = {
+                        players = players, key = key, player = selected,
+                        name = selected.name, count = selected.count,
+                    }
+                    EML.Refresh()
+                end)
                 for i, action in ipairs(plusActions) do
                     local selectedAction = action
-                    local button = AddActionButton("plusAction", action, i == 3 and 68 or 33, 22, action[7], function()
+                    local button = AddActionButton("plusAction", action, i == 3 and 68 or 31, 22, action[7], function()
                         RunPlusAction(selected, selectedAction)
                     end)
-                    button:SetPoint("LEFT", row, "LEFT", 218 + (i - 1) * 37, 0)
+                    button:SetPoint("LEFT", row, "LEFT", 196 + (i - 1) * 35, 0)
                 end
                 y = y - 28
+                y = AddPlusDeleteControls(y, selected)
             end
         end
     elseif activeTab == "history" then
-        local players, playerNames, playerEntries, playerClasses, items, itemByKey = {}, {}, {}, {}, {}, {}
-        local allPlayerNames = {}
-        local searchItems, searchItemByKey = {}, {}
-        local query = string.lower(historySearch)
-        local function AddEntryToItem(groups, groupsByKey, entry)
-            local item = tostring(entry.item or "Unknown item")
-            local itemID = item:match("|Hitem:(%d+)")
-            local key = itemID and ("id:" .. itemID) or ("name:" .. item)
-            local group = groupsByKey[key]
-            if not group then
-                group = {key = key, item = item, itemID = itemID, entries = {}}
-                groupsByKey[key] = group
-                groups[#groups + 1] = group
-            end
-            group.entries[#group.entries + 1] = entry
-            return group
-        end
-        for _, entry in ipairs(EZMasterLootDB.history) do
-            local player = tostring(entry.recipient or "Unknown")
-            local playerKey = string.lower(player)
-            local class = PlayerClass(classes, player, entry)
-            if not class then
-                class = PlusClass(classes, player)
-                if class then entry.class = class end
-            end
-            if class and not playerClasses[playerKey] then playerClasses[playerKey] = class end
-            if not allPlayerNames[playerKey] then
-                allPlayerNames[playerKey] = player
-            end
-            if query ~= "" then
-                local group = AddEntryToItem(searchItems, searchItemByKey, entry)
-                local itemName = tostring(entry.item or "Unknown item"):gsub("|c%x%x%x%x%x%x%x%x", "")
-                    :gsub("|r", ""):gsub("|H.-|h(.-)|h", "%1")
-                if string.find(string.lower(itemName), query, 1, true) then group.matches = true end
-            end
-            if string.find(playerKey, query, 1, true) then
-                if not playerNames[playerKey] then
-                    playerNames[playerKey] = player
-                    playerEntries[playerKey] = {}
-                    players[#players + 1] = playerKey
-                end
-                playerEntries[playerKey][#playerEntries[playerKey] + 1] = entry
-            end
-        end
-        table.sort(players)
-        if historyExpandedPlayer and not allPlayerNames[historyExpandedPlayer] then
-            historyExpandedPlayer, historyItem = nil, nil
-        end
-        for _, group in ipairs(searchItems) do
-            if group.matches then
-                items[#items + 1] = group
-                itemByKey[group.key] = group
-            end
-        end
-        local itemSearch = #items > 0
-        if not itemSearch and historyExpandedPlayer then
-            for _, entry in ipairs(playerEntries[historyExpandedPlayer] or {}) do
-                AddEntryToItem(items, itemByKey, entry)
-            end
-        end
-        if not itemSearch and historyItem and not itemByKey[historyItem] then historyItem = nil end
-
-        AddLabel(rowsFrame, "LOOT HISTORY", y, "GameFontHighlight")
-        local clearBtn = AddActionButton("historyClear", {"CLEAR", nil, 1, 0.47, 0.40}, 115, 22,
-            "Clear all loot history", function()
-            EZMasterLootDB.history = {}
-            historyExpandedPlayer, historyItem = nil, nil
-            historySearch = ""
-            EML.Refresh()
-        end)
-        clearBtn:SetPoint("TOPLEFT", rowsFrame, "TOPLEFT", 250, y)
-        y = y - 28
-
-        local search = AcquireRow("historySearch", CreateHistorySearch)
-        mainFrame.historySearch = search
-        search:SetPoint("TOPLEFT", rowsFrame, "TOPLEFT", 5, y)
-        if search:GetText() ~= historySearch then search:SetText(historySearch) end
-        if historySearch == "" then search.placeholder:Show() else search.placeholder:Hide() end
-        y = y - 28
-        y = AddRecentHistory(y, playerClasses, itemSearch)
-
-        if #EZMasterLootDB.history == 0 then
-            AddHint("No loot history yet. Award loot to build your history.", y)
-            y = y - 24
-        elseif itemSearch then
-            AddHint("Hover awards to see rolls.", y)
-            y = y - 22
-            y = AddHistoryItems(items, y, classes, nil, true)
-        elseif #players == 0 then
-            AddHint("No matching items or players. Try a different search.", y)
-            y = y - 24
-        else
-            AddHint("Select a player and item; hover awards to see rolls.", y)
-            y = y - 22
-            for _, playerKey in ipairs(players) do
-                local selectedPlayer = playerKey
-                local expanded = playerKey == historyExpandedPlayer
-                local row = AcquireRow("historyPlayerRow", CreateHistoryPlayerRow)
-                row:SetSize(365, 22)
-                row:SetPoint("TOPLEFT", 0, y)
-                row.text:SetText(playerNames[playerKey])
-                SetClassTextColor(row.text, playerClasses[playerKey], 1, 0.82, 0)
-                row.disclosure:SetText(expanded and "-" or "+")
-                local count = #playerEntries[playerKey]
-                row.count:SetText(count .. (count == 1 and " AWARD" or " AWARDS"))
-                SetRowSelected(row, expanded)
-                row:SetScript("OnClick", function(_, button)
-                    if button == "LeftButton" then
-                        if historyExpandedPlayer == selectedPlayer then
-                            historyExpandedPlayer = nil
-                        else
-                            historyExpandedPlayer = selectedPlayer
-                        end
-                        historyItem = nil
-                        EML.Refresh()
-                    end
-                end)
-                row:SetScript("OnEnter", function(self)
-                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                    GameTooltip:SetText(ColorPlayerName(playerNames[selectedPlayer], playerClasses[selectedPlayer]))
-                    GameTooltip:Show()
-                end)
-                row:SetScript("OnLeave", function() GameTooltip:Hide() end)
-                y = y - 26
-                if expanded then y = AddHistoryItems(items, y, classes, playerClasses[playerKey]) end
-            end
-        end
+        y = RefreshHistory(y, classes)
     else
         -- Loot tab (default)
         local corpseTitle = currentCorpseName or "LOOT"
@@ -2477,38 +3660,36 @@ function EML.Refresh()
 
             if selected then
                 for i, action in ipairs(itemActions) do
-                    local selectedAction = action
                     local actionIndex = i
                     local setting = i == 3 and "bankCharacter" or (i == 4 and "disenchanterCharacter")
                     local reason = setting and EZMasterLootDB[setting] == ""
                         and ("Set a " .. (i == 3 and "bank character" or "disenchanter") .. " in Settings first.")
+                    local tooltip = action[7]
                     if not setting then
                         local collecting = GetActiveRoll()
+                        local linked = rollCopies.Resolve(slot)
                         if collecting and GetTime() < collecting.deadline then
-                            reason = "Wait for the current roll to finish."
-                        elseif GetActiveRollForSlot(slot) then
-                            reason = "Reset or distribute this item's previous roll first."
+                            if collecting ~= linked then
+                                reason = "Wait for the current roll to finish."
+                            elseif rollCopies.IsPending(collecting) then
+                                reason = "Wait for the pending award to be confirmed."
+                            end
+                            if collecting == linked then
+                                tooltip = tooltip .. "\nRestart the current roll and clear its entries."
+                            end
+                        elseif linked then
+                            if rollCopies.IsPending(linked) then
+                                reason = "Wait for the pending award to be confirmed."
+                            elseif linked.distributed then
+                                reason = "Reset or distribute this item's previous roll first."
+                            else
+                                tooltip = tooltip .. "\nRestart the completed roll and clear its entries."
+                            end
                         end
                     end
                     local button = AddActionButton("itemAction", action, 89, 24,
-                        reason and (action[7] .. "\nUnavailable: " .. reason) or action[7], function()
-                        if setting then
-                            local target = EZMasterLootDB[setting]
-                            if target == "" then
-                                print("|cffff5555EZMasterLoot:|r Set a " ..
-                                    (actionIndex == 3 and "bank character" or "disenchanter") .. " in Settings first.")
-                                return
-                            end
-                            RequestAward(slot, target, function()
-                                if EZMasterLootDB[setting] ~= target then
-                                    print("|cffff5555EZMasterLoot:|r The configured recipient changed; choose the award again.")
-                                    return
-                                end
-                                selectedAction[6](slot)
-                            end)
-                        else
-                            selectedAction[6](slot)
-                        end
+                        reason and (tooltip .. "\nUnavailable: " .. reason) or tooltip, function()
+                        RunItemAction(slot, actionIndex)
                     end)
                     button:SetAlpha(reason and 0.55 or 1)
                     button:SetPoint("TOPLEFT", row, "BOTTOMLEFT", (i - 1) * 92, -4)
@@ -2556,7 +3737,6 @@ function EML.Refresh()
 
             if activeRoll then
                 local displayedSession, displayedRevision = currentCorpseID, lootRevision
-                SortRolls(activeRoll)
                 local rowCount = #activeRoll.rolls
                 local panel = AcquireRow("rollPanel", function()
                     return rowsFrame:CreateTexture(nil, "BACKGROUND")
@@ -2590,20 +3770,15 @@ function EML.Refresh()
                 bar.rollSession = activeRoll
                 UpdateRollBar(bar, activeRoll, GetTime())
                 bar:SetColorTexture(0.86, 0.65, 0.32, 1)
-                local leader = activeRoll.rolls[1]
-                local ties = 0
+                local leader, ties = rollCopies.Leader(activeRoll)
                 local summary
                 if not leader then
-                    summary = activeRoll.finished and "NO ROLLS" or "Waiting for rolls"
+                    summary = activeRoll.awarded and "ALL ROLLERS AWARDED"
+                        or (activeRoll.finished and "NO ROLLS" or "Waiting for rolls")
                 else
-                    for _, entry in ipairs(activeRoll.rolls) do
-                        if SameRollPriority(activeRoll, entry, leader) then
-                            ties = ties + 1
-                        else break end
-                    end
                     summary = ties > 1 and ((activeRoll.finished and "TIE (" or "TIED LEAD (")
                         .. ties .. (activeRoll.finished and ") - reroll required" or ")"))
-                        or ((activeRoll.finished and "WINNER: " or "LEADER: ")
+                        or ((activeRoll.awarded and "NEXT: " or (activeRoll.finished and "WINNER: " or "LEADER: "))
                             .. ColorPlayerName(leader.name, PlusClass(classes, leader.name)) .. " (" .. leader.value .. ")")
                 end
                 if activeRoll.trackingInterrupted then summary = "TRACKING INTERRUPTED - " .. summary end
@@ -2621,7 +3796,11 @@ function EML.Refresh()
                     "End this roll and clear its entries", function()
                         if IsTrackedRoll(activeRoll) and currentCorpseID == displayedSession
                             and lootRevision == displayedRevision then
-                            RemoveRoll(activeRoll)
+                            if rollCopies.IsPending(activeRoll) then
+                                print("|cffff5555EZMasterLoot:|r Wait for the pending award to be confirmed.")
+                            else
+                                RemoveRoll(activeRoll)
+                            end
                         else
                             print("|cffff5555EZMasterLoot:|r This roll is no longer active.")
                         end
@@ -2653,15 +3832,20 @@ function EML.Refresh()
                 end
                 local animateWinner = activeRoll.finished and not activeRoll.visualResultHandled
                     and not activeRoll.trackingInterrupted and ties == 1
-                    and GetTime() - activeRoll.finishedAt <= 2 and EZMasterLootDB.visualMotion
+                    and GetTime() - activeRoll.finishedAt <= 2
                 if activeRoll.finished then activeRoll.visualResultHandled = true end
                 for rank, entry in ipairs(activeRoll.rolls) do
-                    local r = AcquireRow("roll", function() return CreateListRow("roll") end)
+                    local r = AcquireRow("roll", function()
+                        local row = CreateListRow("roll")
+                        row.deleteButton = CreateDeleteButton(row)
+                        return row
+                    end)
                     r:SetSize(353, 25)
                     r:SetPoint("TOPLEFT", 6, y)
                     r.winnerGlow.animation:Stop()
                     r.winnerGlow:Hide()
-                    local isLeader = SameRollPriority(activeRoll, entry, activeRoll.rolls[1])
+                    local isLeader = leader and not rollCopies.WasAwarded(activeRoll, entry.name)
+                        and SameRollPriority(activeRoll, entry, leader)
                     if isLeader then
                         r.background:SetColorTexture(0.22, 0.18, 0.11, 0.95)
                     else
@@ -2672,7 +3856,6 @@ function EML.Refresh()
                         ColorPlayerName(entry.name, PlusClass(classes, entry.name))))
                     r.text:SetTextColor(1, 0.82, 0)
                     if isLeader and animateWinner then
-                        mainFrame.winnerGlow = r.winnerGlow
                         r.winnerGlow:Show()
                         r.winnerGlow.animation:Play()
                     end
@@ -2686,27 +3869,37 @@ function EML.Refresh()
                     for _, action in ipairs(rollActions) do
                         if action[1] ~= "GIVE" or not detached then
                             local selectedAction, selectedEntry = action, entry
-                            local button = AddActionButton("rollAction", action, 36, 22,
-                                string.format(action[7], ColorPlayerName(entry.name, PlusClass(classes, entry.name))), function()
-                                    if not IsTrackedRoll(activeRoll) or currentCorpseID ~= displayedSession
-                                        or lootRevision ~= displayedRevision
-                                        or (detached and activeRoll.session ~= nil)
-                                        or (not detached and GetActiveRollForSlot(slot) ~= activeRoll) then
-                                        print("|cffff5555EZMasterLoot:|r This roll entry is no longer active.")
-                                        return
-                                    end
-                                    if selectedAction[1] == "GIVE" then
-                                        RequestAward(activeRoll.slot, selectedEntry.name, function()
-                                            RunRollAction(activeRoll, selectedEntry, selectedAction)
-                                        end)
-                                    else
+                            local awarded = action[1] == "GIVE" and rollCopies.WasAwarded(activeRoll, entry.name)
+                            local buttonAction = awarded and {"WON", nil, 0.6, 0.6, 0.6} or action
+                            local tooltip = awarded and "This player already received a copy."
+                                or string.format(action[7], ColorPlayerName(entry.name, PlusClass(classes, entry.name)))
+                            local function onClick()
+                                if awarded then
+                                    print("|cffff5555EZMasterLoot:|r This player already received a copy.")
+                                    return
+                                end
+                                if not IsTrackedRoll(activeRoll) or currentCorpseID ~= displayedSession
+                                    or lootRevision ~= displayedRevision
+                                    or (detached and activeRoll.session ~= nil)
+                                    or (not detached and GetActiveRollForSlot(slot) ~= activeRoll) then
+                                    print("|cffff5555EZMasterLoot:|r This roll entry is no longer active.")
+                                    return
+                                end
+                                if selectedAction[1] == "GIVE" then
+                                    RequestAward(activeRoll.slot, selectedEntry.name, function()
                                         RunRollAction(activeRoll, selectedEntry, selectedAction)
-                                    end
-                                end)
+                                    end)
+                                else
+                                    RunRollAction(activeRoll, selectedEntry, selectedAction)
+                                end
+                            end
                             if selectedAction[1] == "X" then
-                                button:SetPoint("LEFT", r, "LEFT", 3, 0)
+                                r.deleteButton.tooltip = tooltip
+                                r.deleteButton:SetScript("OnClick", onClick)
+                                r.deleteButton:Show()
                             else
-                                button:SetPoint("RIGHT", r, "RIGHT", -3, 0)
+                                local button = AddActionButton("rollAction", buttonAction, 36, 22, tooltip, onClick)
+                                button:SetPoint("RIGHT", r, "RIGHT", -27, 0)
                             end
                         end
                     end
@@ -2745,31 +3938,51 @@ function EML.StartRoll(slot, kind)
         print("|cffff5555EZMasterLoot:|r Open the loot window before starting a roll.")
         return
     end
+    if not rollCopies.SlotMatches(slot) then
+        print("|cffff5555EZMasterLoot:|r This loot slot changed; reopen the loot window and verify the item.")
+        return
+    end
     local activeRoll = GetActiveRoll()
     if activeRoll and GetTime() >= activeRoll.deadline then
         FinishRoll(activeRoll)
         activeRoll = GetActiveRoll()
     end
+    local restarted, linked = nil, rollCopies.Resolve(slot)
     if activeRoll then
-        print("|cffff5555EZMasterLoot:|r Wait for the current roll to finish before starting another.")
-        return
-    end
-    if GetActiveRollForSlot(slot) then
-        print("|cffff5555EZMasterLoot:|r Reset or distribute this item's previous roll first.")
-        return
+        if activeRoll ~= linked then
+            print("|cffff5555EZMasterLoot:|r Wait for the current roll to finish before starting another.")
+            return
+        end
+        if rollCopies.IsPending(activeRoll) then
+            print("|cffff5555EZMasterLoot:|r Wait for the pending award to be confirmed.")
+            return
+        end
+        restarted = activeRoll
+    elseif linked then
+        if rollCopies.IsPending(linked) then
+            print("|cffff5555EZMasterLoot:|r Wait for the pending award to be confirmed.")
+            return
+        elseif linked.distributed then
+            print("|cffff5555EZMasterLoot:|r Reset or distribute this item's previous roll first.")
+            return
+        end
+        restarted = linked
     end
     local link = ItemName(slot)
     if not link or link == "" then
         print("|cffff5555EZMasterLoot:|r Could not get item name for slot " .. tostring(slot))
         return
     end
+    if restarted then RemoveRoll(restarted) end
     rollSerial = rollSerial + 1
     currentActiveSlot = slot
     local newRoll = {
         id = rollSerial, slot = slot, item = link, kind = kind,
         session = currentCorpseID, source = slotData.source, link = slotData.link or (testMode and ItemLink(slot)),
         itemName = slotData.itemName, icon = slotData.icon, quality = slotData.quality,
-        rolls = {}, started = time(), awarded = nil, testMode = testMode, plusEnabled = EZMasterLootDB.plusEnabled,
+        rolls = {}, started = time(), awarded = restarted and restarted.awarded or nil,
+        distributed = restarted and restarted.distributed or nil,
+        testMode = testMode, plusEnabled = EZMasterLootDB.plusEnabled,
         deadline = GetTime() + duration, duration = duration, lastCountdown = duration
     }
     if newRoll.source and newRoll.link then
@@ -2827,6 +4040,7 @@ local function OnSystemMessage(message)
     if not name or not value then return end
     if value < 1 or value > 100 then return end
     name = CleanName(name)
+    if rollCopies.WasAwarded(activeRoll, name) then return end
     for _, existing in ipairs(activeRoll.rolls) do
         if SameName(existing.name, name) then return end
     end
@@ -2859,9 +4073,11 @@ local function EnableTestMode()
         return
     end
     CancelAwardConfirmation()
+    AbandonNativeAward()
     lootRevision = lootRevision + 1
     CancelPendingAwards()
     confirmClearPlus = false
+    confirmDeletePlus = nil
     testMode = true
     testPlusPlayers = {}
     ClearAllRolls()
@@ -2872,11 +4088,15 @@ local function EnableTestMode()
         [-1] = "|cffa335ee[Thunderfury, Blessed Blade of the Windseeker]|r",
         [-2] = "|cff0070dd[Brutality Blade]|r",
         [-3] = "|cff1eff00[Fiery Core]|r",
+        [-4] = "|cff1eff00[Fiery Core]|r",
     }
     lootSlots = {
         {slot=-1, icon="Interface\\Icons\\INV_Sword_39"},
         {slot=-2, icon="Interface\\Icons\\INV_Sword_25"},
-        {slot=-3, icon="Interface\\Icons\\INV_Misc_Gem_Pearl_04"},
+        {slot=-3, icon="Interface\\Icons\\INV_Misc_Gem_Pearl_04",
+            link=testLoot[-3], itemName="Fiery Core", source="EZMasterLootTest", consumable=true},
+        {slot=-4, icon="Interface\\Icons\\INV_Misc_Gem_Pearl_04",
+            link=testLoot[-4], itemName="Fiery Core", source="EZMasterLootTest", consumable=true},
     }
     if mainFrame then mainFrame:Show() end
     EML.Refresh()
@@ -2889,9 +4109,11 @@ local function DisableTestMode()
         return
     end
     CancelAwardConfirmation()
+    AbandonNativeAward()
     lootRevision = lootRevision + 1
     CancelPendingAwards()
     confirmClearPlus = false
+    confirmDeletePlus = nil
     testMode = false
     ClearAllRolls()
     currentCorpseID = nil
@@ -2907,7 +4129,7 @@ local function DisableTestMode()
     print("|cff33ff99EZMasterLoot:|r Test mode disabled.")
 end
 
-local function ShowMainWindow()
+function EML.ShowMainWindow()
     if not mainFrame then CreateMainWindow() end
     mainFrame:Show()
     EML.Refresh()
@@ -2945,7 +4167,7 @@ local function CreateMinimapButton()
         GameTooltip:Hide()
         if mouseButton == "LeftButton" then
             if self.menu then self.menu:Hide() end
-            ShowMainWindow()
+            EML.ShowMainWindow()
         elseif mouseButton == "RightButton" then
             if not self.menu then
                 local menu = CreateFrame("Frame", nil, UIParent)
@@ -3027,6 +4249,7 @@ ScanLoot = function()
             end
         end
     end
+    rollCopies.AfterScan()
     for _, roll in ipairs(trackedRolls) do
         if not roll.session and not roll.needsConfirmation and roll.autoReattach and roll.source and roll.link then
             local match, claims = nil, 0
@@ -3055,9 +4278,18 @@ end
 local eventFrame = CreateFrame("Frame")
 local lootDebug = {LOOT_READY = 0, LOOT_OPENED = 0, LOOT_SLOT_CLEARED = 0, LOOT_CLOSED = 0}
 eventFrame:SetScript("OnUpdate", function()
-    local roll = GetActiveRoll()
-    if (not roll or roll.finished) and not next(pendingAwards) then return end
+    UpdateNativeAward()
+    local expired = false
     local now = GetTime()
+    for i = #EML.activeRollResults, 1, -1 do
+        if now >= EML.activeRollResults[i].expires then
+            table.remove(EML.activeRollResults, i)
+            expired = true
+        end
+    end
+    if expired then EML.UpdateActiveRollBar() end
+    local roll = GetActiveRoll()
+    if (not roll or roll.finished) and not next(pendingAwards) and not next(rollCopies.pending) then return end
     if roll and not roll.finished then
         local remaining = math.ceil(roll.deadline - now)
         if remaining <= 0 then
@@ -3074,15 +4306,33 @@ eventFrame:SetScript("OnUpdate", function()
             end
         end
     end
+    local refresh
     for slot, award in pairs(pendingAwards) do
         if now - award.started >= 10 then
             pendingAwards[slot] = nil
+            if rollCopies.pending[slot] then
+                rollCopies.Invalidate(rollCopies.pending[slot].roll)
+                refresh = true
+            end
+            rollCopies.pending[slot] = nil
             print("|cffff5555EZMasterLoot:|r Could not confirm the MS award to "
-                .. ColorPlayerName(award.name, PlusClass(RosterClasses(), award.name)) .. "; no +1 was added.")
+                .. ColorPlayerName(award.name, PlusClass(RosterClasses(), award.name))
+                .. "; history and +1 were not updated.")
         end
     end
+    for slot, award in pairs(rollCopies.pending) do
+        if now - award.started >= 10 then
+            rollCopies.pending[slot] = nil
+            rollCopies.Invalidate(award.roll)
+            refresh = true
+            print("|cffff5555EZMasterLoot:|r Could not confirm the award to "
+                .. ColorPlayerName(award.name, PlusClass(RosterClasses(), award.name))
+                .. (award.history and "; history was not updated." or "; verify the award and history."))
+        end
+    end
+    if refresh and mainFrame and mainFrame:IsShown() then EML.Refresh() end
 end)
-local events = {"PLAYER_LOGIN", "LOOT_OPENED", "LOOT_READY", "LOOT_SLOT_CLEARED", "LOOT_CLOSED", "CHAT_MSG_SYSTEM", "GROUP_ROSTER_UPDATE"}
+local events = {"PLAYER_LOGIN", "LOOT_OPENED", "LOOT_READY", "OPEN_MASTER_LOOT_LIST", "LOOT_SLOT_CLEARED", "LOOT_SLOT_CHANGED", "LOOT_CLOSED", "CHAT_MSG_SYSTEM", "GROUP_ROSTER_UPDATE", "PARTY_LOOT_METHOD_CHANGED"}
 for _, event in ipairs(events) do
     local ok, err = pcall(eventFrame.RegisterEvent, eventFrame, event)
     if not ok then
@@ -3090,12 +4340,16 @@ for _, event in ipairs(events) do
     end
 end
 eventFrame:SetScript("OnEvent", function(self, event, ...)
+    NativeAwardEvent(event, ...)
     if lootDebug[event] then
         lootDebug[event] = lootDebug[event] + 1
         lootDebug.lastEvent = event
     end
     if event == "PLAYER_LOGIN" then
         InitDB()
+        EML.UpdateActiveRollBar()
+        RegisterNativeLootMenu()
+        RegisterNativeAwardTracking()
         CreateMainWindow()
         CreateSettings()
         CreateMinimapButton()
@@ -3118,7 +4372,7 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
             end
             lootSlots, currentCorpseID, currentCorpseName, currentActiveSlot = {}, nil, nil, nil
             attachConfirmation = nil
-            if mainFrame and #trackedRolls == 0 and not EZMasterLootDB.keepOpenAfterLoot then mainFrame:Hide() end
+            if mainFrame and not EZMasterLootDB.keepOpenAfterLoot then mainFrame:Hide() end
             if #trackedRolls > 0 or (mainFrame and mainFrame:IsShown()) then EML.Refresh() end
             return
         end
@@ -3126,7 +4380,9 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
         if not testMode then BeginLiveLootSession() end
         ScanLoot()
         lootDebug.lastOpen.detected = #lootSlots
-        if mainFrame then mainFrame:Show() end
+        if mainFrame and (testMode or EZMasterLootDB.showOnLoot) then mainFrame:Show() end
+    elseif event == "LOOT_SLOT_CHANGED" then
+        nativeLootRevision = nativeLootRevision + 1
     elseif event == "LOOT_SLOT_CLEARED" then
         local slot = ...
         if not IsReadable(slot) then
@@ -3145,13 +4401,34 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
         if slot then
             CancelAwardConfirmation()
             lootRevision = lootRevision + 1
+            -- A lower cleared slot can renumber pending slots, so their recipients cannot be verified.
+            if type(slot) == "number" then
+                for pendingSlot, pending in pairs(rollCopies.pending) do
+                    if pendingSlot > slot then
+                        rollCopies.pending[pendingSlot] = nil
+                        pendingAwards[pendingSlot] = nil
+                        rollCopies.Invalidate(pending.roll)
+                        print("|cffff5555EZMasterLoot:|r Loot slots moved before the award to "
+                            .. ColorPlayerName(pending.name, PlusClass(RosterClasses(), pending.name))
+                            .. (pending.history and " could be confirmed; history and standings were not updated."
+                                or " could be confirmed; verify the award and history."))
+                    end
+                end
+                if nativeAward.context and nativeAward.context.selection.slot > slot then AbandonNativeAward() end
+            end
         end
         local award = slot and pendingAwards[slot]
+        local rollAward = slot and rollCopies.pending[slot]
+        if rollAward and rollAward.corpse == currentCorpseID then
+            rollCopies.pending[slot] = nil
+            rollCopies.Mark(rollAward.roll, rollAward.name)
+            if rollAward.history then AddHistory(rollAward.history) end
+        end
         if award and award.corpse == currentCorpseID then
             pendingAwards[slot] = nil
             RecordMSAward(award.name)
         end
-        ClearSlotRoll(slot)
+        rollCopies.BeforeClear(slot)
         if slot == currentActiveSlot then currentActiveSlot = nil end
         ScanLoot()
     elseif event == "LOOT_CLOSED" then
@@ -3167,13 +4444,19 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
         currentCorpseID = nil
         currentCorpseName = nil
         currentActiveSlot = nil
-        if mainFrame and #trackedRolls == 0 and not EZMasterLootDB.keepOpenAfterLoot then mainFrame:Hide() end
+        if mainFrame and not EZMasterLootDB.keepOpenAfterLoot then mainFrame:Hide() end
         EML.Refresh()
     elseif event == "CHAT_MSG_SYSTEM" then
         OnSystemMessage(...)
     elseif event == "GROUP_ROSTER_UPDATE" then
+        EML.groupRosterRevision = EML.groupRosterRevision + 1
         if mainFrame and mainFrame:IsShown() then EML.Refresh() end
-        if settingsFrame and settingsFrame:IsShown() then settingsFrame.updateCharacterColors() end
+        if settingsFrame and settingsFrame:IsShown() then
+            settingsFrame.updateCharacterColors()
+            settingsFrame.updateMasterLooter()
+        end
+    elseif event == "PARTY_LOOT_METHOD_CHANGED" then
+        if settingsFrame and settingsFrame:IsShown() then settingsFrame.updateMasterLooter() end
     end
 end)
 
@@ -3197,9 +4480,13 @@ SlashCmdList["EZMASTERLOOT"] = function(msg)
         local roll = GetActiveRollForSlot(currentActiveSlot) or GetActiveRoll()
         if not roll and #trackedRolls == 1 then roll = trackedRolls[1] end
         if roll then
-            RemoveRoll(roll)
-            EML.Refresh()
-            print("|cff33ff99EZMasterLoot:|r Roll cleared.")
+            if rollCopies.IsPending(roll) then
+                print("|cffff5555EZMasterLoot:|r Wait for the pending award to be confirmed.")
+            else
+                RemoveRoll(roll)
+                EML.Refresh()
+                print("|cff33ff99EZMasterLoot:|r Roll cleared.")
+            end
         else
             print("|cffff5555EZMasterLoot:|r Select a roll to clear.")
         end
@@ -3363,18 +4650,21 @@ SlashCmdList["EZMASTERLOOT"] = function(msg)
             end
         end
     else
-        ShowMainWindow()
+        EML.ShowMainWindow()
     end
 end
 
 if EllesmereUI and EllesmereUI.RegisterSkin then
     EllesmereUI.RegisterSkin("EZMasterLoot", function(S)
         skinAPI = S
+        if EML.ApplyNativeAssignSkin then EML.ApplyNativeAssignSkin(S) end
         
         if mainFrame then
             ApplyShellSkin(mainFrame)
             mainFrame.closeButton.text:Hide()
             S.CloseButton(mainFrame.closeButton)
+            if mainFrame.lootRulesEdit then S.EditBox(mainFrame.lootRulesEdit) end
+            if mainFrame.discordLinkEdit then S.EditBox(mainFrame.discordLinkEdit) end
             for _, child in ipairs({mainFrame:GetChildren()}) do
                 if child:GetObjectType() == "Button" and child ~= mainFrame.closeButton
                     and child ~= mainFrame.resizeGrip and not child.ezMasterLootHeaderButton then
