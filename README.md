@@ -14,27 +14,31 @@ A Master Loot helper for World of Warcraft: Forever (Interface 16001). This is a
 - [Developer testing](#developer-testing)
 
 ## Feature showcase
-Screenshots show the previous addon name and an earlier interface; replace them before publishing.
 
 ### Active rolls
-Track rolls and award loot from the item list. This example shows an MS roll in test mode, ordered by +1 priority.
+Select an item to start an MS or OS roll, or send it to the configured bank or disenchanter. The active roll shows the timer, leader, player rolls, and +1 priority.
 
-![Loot list showing an active main spec roll in test mode](screenshots/loot-roll.png)
+![Selected loot item with an active main spec roll, timer, leader, and player rolls](screenshots/loot-roll.png)
 
 ### Award history
-Expand a player and item, then hover over an award to see its recorded roll list. Search for an item to see all its recipients directly, or search for a player.
+Browse recent loot and awards by player, or search by item or player.
 
-![Loot history showing a player's expanded item and award details](screenshots/loot-history.png)
+![Loot history showing recent awards and the player list](screenshots/loot-history.png)
 
-### Loot priority
-View and adjust each player's +1 count, or reset the list.
+### Recorded roll details
+Expand a player and item, then hover over an award to see the saved rolls and highlighted recipient.
 
-![MS greater than OS plus one tab with player counts and adjustment buttons](screenshots/ms-os-plus-one.png)
+![Expanded award history with a tooltip showing the recorded rolls](screenshots/loot-history-details.png)
+
+### Player standings
+View and adjust each player's +1 count, reset an individual count, or clear the list.
+
+![Player standings showing class-colored names, plus-one counts, and adjustment buttons](screenshots/ms-os-plus-one.png)
 
 ### Settings window
-Configure bank and disenchanter characters, the roll timer, and the loot threshold.
+Configure loot distribution, roll timing, MS>OS+1, the loot threshold, display options, and recent history.
 
-![Settings window showing character fields, roll timer, and loot threshold buttons](screenshots/settings.png)
+![Settings window showing loot distribution, roll, threshold, and display options](screenshots/settings.png)
 
 ## Installation
 1. Extract the `EZMasterLoot` folder into your Forever client's `Interface/AddOns/` directory.
