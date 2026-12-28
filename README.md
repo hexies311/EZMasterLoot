@@ -3,6 +3,7 @@
 A Master Loot helper for World of Warcraft: Forever (Interface 16001). This is a starting build; test it in a low-stakes group before using it in a raid.
 
 ## Table of contents
+- [Choose a workflow](#choose-a-workflow)
 - [Feature showcase](#feature-showcase)
 - [Installation](#installation)
 - [Getting started](#getting-started)
@@ -15,12 +16,21 @@ A Master Loot helper for World of Warcraft: Forever (Interface 16001). This is a
 - [Credits](#credits)
 - [Developer testing](#developer-testing)
 
+## Choose a workflow
+
+- **Main window:** Manage loot and rolls, awards, player standings, history, loot rules, and settings in one place.
+- **Blizzard loot window + Minibar:** Use the added **MS** and **OS** actions in Blizzard's master-loot menu to start rolls, watch the timer and leader on the Minibar, and use Blizzard's **Assign Loot** to award items. The Minibar can also announce your saved loot rules or Discord link. This keeps the large window out of the way for routine rolls and assignments.
+
+For the compact workflow, enable **Minibar** in Settings and turn off both **Automatically open when looting** and **Automatically open when rolling**. Then choose an item in Blizzard's loot window, start an **MS** or **OS** roll from its master-loot menu, and watch the Minibar for the leader and result before assigning the item. Rolls are tracked and eligible assignments update history and standings even while the main window is closed.
+
+The Minibar is a quick reference, not a replacement for every control. Open the main window to configure settings or announcements, manage standings and history, or use detailed roll controls. The menu's **BANK** and **DE** actions also open the main window for awards.
+
 ## Feature showcase
 
-### Active rolls
+### Active rolls in the main window
 Select an item to start an MS or OS roll, or send it to the configured bank or disenchanter. The active roll shows the timer, leader, player rolls, and +1 priority.
 
-![Selected loot item with an active main spec roll, timer, leader, and player rolls](screenshots/loot-roll.png)
+![Selected loot item with an active main spec roll, leader, player rolls, and award controls](screenshots/loot-roll.png)
 
 ### Minibar
 The translucent **EZMasterLoot** bar stays visible when the main window is closed. It shows the running item's roll type, remaining time, and current leader or tie, with class colors when available. Completed winners or ties remain visible for five seconds, even if another roll starts. The header shortcuts announce loot rules, announce the Discord link, or open the main window. Drag the header to move it or the bottom-right grip to resize it; its position and scale are saved. The bar is enabled by default and can be toggled in Settings.
@@ -47,7 +57,7 @@ Choose **Assign Loot** to select a recipient in Blizzard's panel, which opens be
 ### Award history
 Browse recent loot and awards by player, or search by item or player.
 
-![Loot history showing recent awards and the player list](screenshots/loot-history.png)
+![Loot history showing search, recent awards, and player rows with delete controls](screenshots/loot-history.png)
 
 ### Recorded roll details
 Expand a player and item, then hover over an award to see the saved roll order, roll values, and +1 counts, with the recipient highlighted. Trash icons let you remove a player, item, or individual award after confirmation.
@@ -75,7 +85,7 @@ This is a fresh addon and does not import settings or history from the previous 
 - Left-click the minimap button to show EZMasterLoot. Right-click it to switch between test and live modes; the menu shows the active mode.
 - Use `/ezml test` to try simulated loot. Roll on either of the two Fiery Cores, then use GIVE beside two different players to test duplicate awards. Test-mode awards never move real loot.
 - Use `/ezml live` to return to live loot handling. Test-mode counters are temporary and separate from saved counters.
-- When you are the designated master looter, open a corpse's loot window to display EZMasterLoot's loot list. The corpse does not need to be your current target. Disable **Automatically open when looting** in Settings to keep a closed addon window from opening automatically; use `/ezml` or the minimap button to open it.
+- When you are the designated master looter, open a corpse's loot window to make its eligible items available to EZMasterLoot. The corpse does not need to be your current target. The main window opens by default; disable **Automatically open when looting** in Settings to keep it closed and use the Blizzard menu and Minibar instead.
 - The addon window closes when looting ends, even if a roll is active or complete. Disable **Automatically Close** in Settings to leave it open between corpses. Loot items clear when looting ends and populate again for eligible loot; the window can still be closed manually.
 - Blizzard's Assign Loot panel opens beside the loot window, switching sides when needed. When EllesmereUI's EZMasterLoot skin is enabled, the panel and its player buttons use the same theme; otherwise they retain Blizzard's appearance.
 - Auto-loot features in other addons can empty the loot window before you distribute items; turn them off while master looting.
@@ -85,6 +95,8 @@ This is a fresh addon and does not import settings or history from the previous 
 ## Using EZMasterLoot
 
 ### Loot and rolls
+The steps below use the main window; see [Choose a workflow](#choose-a-workflow) for the compact Blizzard menu and Minibar approach.
+
 1. Left-click an item to reveal its action buttons and select it for tracking, then use MS or OS to start a Main Spec or Off Spec roll.
 2. Players use `/roll 100`. MS rolls are ranked by lowest +1 count first, then highest roll; OS rolls are ranked by roll value only. Each entry shows the player's count, and tied leaders are highlighted.
 3. Use GIVE beside an entry to attempt to award the item, or the trash icon on the right to remove that roll. The current leader is highlighted, and the summary shows the countdown, leader, and ties. The first valid roll from each character is recorded while their entry remains; removing it allows them to roll again.
