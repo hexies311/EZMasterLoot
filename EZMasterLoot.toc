@@ -22,6 +22,7 @@ HistoryDetail.lua
 HistoryItems.lua
 RaidHistory.lua
 Standings.lua
+LootTab.lua
 Refresh.lua
 SyncData.lua
 Mirror.lua
