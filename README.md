@@ -1,4 +1,4 @@
-# EZMasterLoot 0.3.0
+# EZMasterLoot 0.4.0
 
 A Master Loot helper for World of Warcraft: Forever (Interface 16001). This is a starting build; test it in a low-stakes group before using it in a raid.
 
