@@ -1,6 +1,6 @@
-# EZMasterLoot 0.4.0
+# EZMasterLoot 0.4.0 <sub><sup>A Master Loot helper for World of Warcraft: Forever</sup></sub>
 
-A Master Loot helper for World of Warcraft: Forever (Interface 16001). This is a starting build; test it in a low-stakes group before using it in a raid.
+<img src="screenshots/logo.png" alt="EZMasterLoot goblin logo" width="240">
 
 ## Table of contents
 - [Choose a workflow](#choose-a-workflow)
