@@ -38,13 +38,6 @@ Select an item to move it to the top of the list, then use **Roll MS / OS**, or 
 
 ![Awarding two copies of an item, the second to the next highest roller](screenshots/next-winner.gif)
 
-### Minibar
-The **EZMasterLoot** Minibar is shown while the main window is closed. The expand button (outward arrows) opens the full window where the Minibar is, and hides and pauses the Minibar; rolls and awards keep being tracked. The window's collapse button (inward arrows, in place of the close button) returns to the Minibar. It uses the same card style as the main window, and new cards slide into view and fade out when cleared. The active card shows the item's icon and quality color, a large countdown, a draining countdown line, and the current leader (with MS/OS tag and roll value) or tie, with class colors when available. Completed winners or ties remain visible for five seconds before fading (change this with **Minibar fade after** in Settings, 1–60 seconds), even if another roll starts; awarded items are marked with a checkmark. The header shortcuts announce loot rules, announce the Discord link, open Settings (without expanding), or expand to the full window. Drag the header to move it or the bottom-right grip to resize it; its position and scale are saved. The bar is enabled by default and can be toggled in Settings.
-
-**Follow rolls without opening the main window** (sample activity from `/ezml demo`)
-
-![Minibar cycling through rolls, a tie, a winner and award results](screenshots/minibar-demo.gif)
-
 ### Blizzard loot window
 The master-looter menu adds a **ROLL** action, plus **BANK** and **DE** awards to the configured characters. Award confirmation applies to BANK and DE, and Blizzard's **Assign Loot** and **Request Roll** remain available.
 
@@ -58,12 +51,12 @@ Choose **Assign Loot** to select a recipient in Blizzard's panel, which opens be
 
 ![Starting a roll from Blizzard's master-loot menu and assigning the item to the winner](screenshots/master-looter.gif)
 
-### Award history
-Browse recent loot and awards by player, or search by item or player. Raid records also include observed group members who received no loot.
+### Minibar
+The **EZMasterLoot** Minibar is shown while the main window is closed. The expand button (outward arrows) opens the full window where the Minibar is, and hides and pauses the Minibar; rolls and awards keep being tracked. The window's collapse button (inward arrows, in place of the close button) returns to the Minibar. It uses the same card style as the main window, and new cards slide into view and fade out when cleared. The active card shows the item's icon and quality color, a large countdown, a draining countdown line, and the current leader (with MS/OS tag and roll value) or tie, with class colors when available. Completed winners or ties remain visible for five seconds before fading (change this with **Minibar fade after** in Settings, 1–60 seconds), even if another roll starts; awarded items are marked with a checkmark. The header shortcuts announce loot rules, announce the Discord link, open Settings (without expanding), or expand to the full window. Drag the header to move it or the bottom-right grip to resize it; its position and scale are saved. The bar is enabled by default and can be toggled in Settings.
 
-**Browse and search past awards**
+**Follow rolls without opening the main window** (sample activity from `/ezml demo`)
 
-![Browsing recent awards and searching loot history by item](screenshots/history.gif)
+![Minibar cycling through rolls, a tie, a winner and award results](screenshots/minibar-demo.gif)
 
 ### Raid records
 Each raid gets its own loot history and +1 standings. See [History and settings](#history-and-settings) for the details.
@@ -79,6 +72,13 @@ Each raid gets its own loot history and +1 standings. See [History and settings]
 **Or start a second record for the same raid**
 
 ![Choosing START NEW to add a second Hyjal Summit record](screenshots/raid-start-new.gif)
+
+### Award history
+Browse recent loot and awards by player, or search by item or player. Raid records also include observed group members who received no loot.
+
+**Browse and search past awards**
+
+![Browsing recent awards and searching loot history by item](screenshots/history.gif)
 
 ### Recorded roll details
 Expand a player and item, then hover over an award to see the saved roll order, roll values, and +1 counts, with the recipient highlighted. Trash icons let you remove a player, item, or individual award after confirmation; a player's icon appears when you hover over or expand their row.
