@@ -265,6 +265,9 @@ local function SendAnnouncement(message, channel)
         print("|cffff5555EZMasterLoot:|r Chat messaging is unavailable.")
         return false
     end
+    -- Countdown ticks stay bare, as do messages the tag would push past the chat limit.
+    local tag = "[EZ Loot] "
+    if not message:find("^%d+s$") and #tag + #message <= 255 then message = tag .. message end
     local ok, err = pcall(SendChatMessage, message, channel or ChatChannel())
     if not ok then
         print("|cffff5555EZMasterLoot:|r Could not send chat message: " .. tostring(err))
@@ -6651,10 +6654,14 @@ local function CreateMinimapButton()
     button:SetFrameStrata("MEDIUM")
     button:SetFrameLevel(Minimap:GetFrameLevel() + 8)
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    button.icon = button:CreateTexture(nil, "BACKGROUND")
+    local backdrop = button:CreateTexture(nil, "BACKGROUND")
+    backdrop:SetSize(20, 20)
+    backdrop:SetPoint("TOPLEFT", 7, -5)
+    backdrop:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    button.icon = button:CreateTexture(nil, "ARTWORK")
     button.icon:SetSize(20, 20)
     button.icon:SetPoint("TOPLEFT", 7, -5)
-    button.icon:SetTexture("Interface\\Icons\\INV_Misc_Bag_08")
+    button.icon:SetTexture(EML.MEDIA .. "icon.tga")
     local border = button:CreateTexture(nil, "OVERLAY")
     border:SetSize(53, 53)
     border:SetPoint("TOPLEFT")

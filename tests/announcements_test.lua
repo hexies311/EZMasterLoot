@@ -45,8 +45,8 @@ do
     discord:SetText(" https://discord.gg/example ")
     discordButton.scripts.OnClick()
     assert(#messages == 2 and #messages[1][1] == 255 and messages[1][2] == "RAID"
-        and messages[2][1] == "https://discord.gg/example" and messages[2][2] == "RAID",
-        "announcements did not send exactly one message to raid chat")
+        and messages[2][1] == "[EZ Loot] https://discord.gg/example" and messages[2][2] == "RAID",
+        "announcements did not send one tagged message each, leaving a full-length one untagged")
     restricted = true
     discordButton.scripts.OnClick()
     assert(#messages == 2 and output[#output]:find("Chat is restricted", 1, true),
@@ -82,8 +82,8 @@ do
     window:Hide()
     bar.rulesButton.scripts.OnClick()
     bar.discordButton.scripts.OnClick()
-    assert(#messages == 4 and messages[3][1] == "MS > OS" and messages[3][2] == "RAID"
-        and messages[4][1] == "https://discord.gg/example" and messages[4][2] == "RAID",
+    assert(#messages == 4 and messages[3][1] == "[EZ Loot] MS > OS" and messages[3][2] == "RAID"
+        and messages[4][1] == "[EZ Loot] https://discord.gg/example" and messages[4][2] == "RAID",
         "bar shortcuts did not announce the saved fields with the window hidden")
     EZMasterLootDB.lootRules = string.rep("x", 256)
     bar.rulesButton.scripts.OnClick()

@@ -3,6 +3,7 @@
 ## Notes: Master loot roll tracking and distribution for WoW Forever.
 ## Author: hexies311
 ## Version: 0.4.1
+## IconTexture: Interface\AddOns\EZMasterLoot\media\icon.tga
 ## SavedVariables: EZMasterLootDB
 ## OptionalDeps: EllesmereUI
 

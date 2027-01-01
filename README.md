@@ -279,6 +279,7 @@ Each raid has its own counts. Outside a raid, the heading says **Global**.
 - Type your loot rules and Discord link on the **Rules** tab. They save automatically.
 - **ANNOUNCE** sends either one to raid chat. You must be in a raid; test mode only previews it.
 - Each must fit in one message (255 bytes).
+- Chat messages from the addon start with `[EZ Loot]`, unless that would push them past the limit.
 
 ### Raid records and history
 
