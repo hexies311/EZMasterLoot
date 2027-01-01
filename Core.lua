@@ -1,3 +1,9 @@
+-- EZMasterLoot 0.4.2
+-- Target: World of Warcraft: Forever (Interface 16001), Lua 5.1.
+-- This addon manages a single active MS/OS roll at a time. The chat /roll
+-- protocol does not identify an item, so overlapping roll sessions cannot
+-- be safely attributed to an item.
+
 -- Saved settings, player names and classes, chat, and loot master checks.
 local ADDON, EML = ...
 EZMasterLootDB = EZMasterLootDB or {}

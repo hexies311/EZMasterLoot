@@ -9,4 +9,25 @@
 
 NativeAssignSkin.lua
 Sync.lua
-EZMasterLoot.lua
+Core.lua
+Raid.lua
+Awards.lua
+Minibar.lua
+RollResults.lua
+Window.lua
+LootMaster.lua
+Settings.lua
+Rows.lua
+HistoryDetail.lua
+HistoryItems.lua
+RaidHistory.lua
+Standings.lua
+Refresh.lua
+SyncData.lua
+Mirror.lua
+Rolls.lua
+LootSession.lua
+MinimapButton.lua
+Demo.lua
+Events.lua
+Commands.lua

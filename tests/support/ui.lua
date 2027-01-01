@@ -280,7 +280,16 @@ C_CVar = {GetCVar = GetCVar, SetCVar = SetCVar}
 EML = {}
 assert(loadfile("NativeAssignSkin.lua"))("EZMasterLoot", EML)
 assert(loadfile("Sync.lua"))("EZMasterLoot", EML)
-loadAddon = assert(loadfile("EZMasterLoot.lua"))
+local addonFiles = {}
+for line in io.lines("EZMasterLoot.toc") do
+    local file = line:match("^([%w_]+%.lua)%s*$")
+    if file and file ~= "NativeAssignSkin.lua" and file ~= "Sync.lua" then
+        addonFiles[#addonFiles + 1] = assert(loadfile(file))
+    end
+end
+function loadAddon(name, namespace)
+    for _, chunk in ipairs(addonFiles) do chunk(name, namespace) end
+end
 loadAddon("EZMasterLoot", EML)
 -- Tests use their own unclassed sample rollers, independent of the shipped names.
 defaultTestPlayers = EML.testPlayers
