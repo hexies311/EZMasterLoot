@@ -23,6 +23,7 @@ local function object(kind, name, parent)
 end
 
 function methods:SetScript(name, fn) self.scripts[name] = fn end
+function methods:GetScript(name) return self.scripts[name] end
 function methods:RegisterEvent(name)
     self.events = self.events or {}
     self.events[name] = true
@@ -71,6 +72,9 @@ function methods:CreateTexture(_, layer)
 end
 function methods:CreateAnimationGroup() return object("AnimationGroup", nil, self) end
 function methods:CreateAnimation(kind) return object(kind .. "Animation", nil, self) end
+function methods:SetLooping(looping) self.looping = looping end
+function methods:IsPlaying() return self.playing or false end
+function methods:SetBlendMode(mode) self.blendMode = mode end
 function methods:SetFromAlpha(alpha) self.fromAlpha = alpha end
 function methods:SetToAlpha(alpha) self.toAlpha = alpha end
 function methods:SetOffset(x, y) self.offset = {x, y} end
@@ -275,6 +279,7 @@ end
 C_CVar = {GetCVar = GetCVar, SetCVar = SetCVar}
 EML = {}
 assert(loadfile("NativeAssignSkin.lua"))("EZMasterLoot", EML)
+assert(loadfile("Sync.lua"))("EZMasterLoot", EML)
 loadAddon = assert(loadfile("EZMasterLoot.lua"))
 loadAddon("EZMasterLoot", EML)
 -- Tests use their own unclassed sample rollers, independent of the shipped names.

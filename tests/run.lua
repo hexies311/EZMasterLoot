@@ -24,6 +24,7 @@ local tests = {
     "reload_persistence",
     "roll_presentation",
     "settings",
+    "sync",
     "test_duplicate_awards",
     "test_mode_rolls",
     "window_chrome",
