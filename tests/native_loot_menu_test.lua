@@ -187,6 +187,22 @@ do
     C_PartyInfo.GetLootMethod = function() return "master", 0 end
     assert(buildMenu(owner).buttons.ROLL, "late master-loot authority hid the addon actions")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
+    SlashCmdList.EZMASTERLOOT("test")
+    C_PartyInfo.GetLootMethod = function() return "group", 0 end
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    assert(visibleText("TEST MODE"), "loot without master-loot authority left test mode")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    window:Show()
+    local sample = lootRow("Thunderfury")
+    sample.scripts.OnClick(sample, "LeftButton")
+    itemButtons(lootRow("Thunderfury"))[1].scripts.OnClick()
+    assert(cancelRollButton(), "test roll did not start")
+    C_PartyInfo.GetLootMethod = function() return "master", 0 end
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    assert(not visibleText("TEST MODE") and not cancelRollButton() and buildMenu(owner).buttons.ROLL,
+        "real master loot did not leave test mode and restore the menu actions")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     C_PartyInfo, LootFrame, liveItemLink, liveAwards, clock = oldParty, oldLootFrame, oldLink, oldAwards, oldClock
     EZMasterLootDB.bankCharacter, EZMasterLootDB.disenchanterCharacter = oldBank, oldDE
     EZMasterLootDB.history, EZMasterLootDB.confirmAwards = oldHistory, oldConfirm

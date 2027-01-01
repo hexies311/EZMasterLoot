@@ -154,6 +154,12 @@ do
         and recentHistoryRows()[3].icon.texture == "Interface\\Icons\\INV_Misc_QuestionMark",
         "recent loot did not display available icons or the missing-icon fallback")
     C_Item = oldItemAPI
+    local oldItem = EZMasterLootDB.history[1].item
+    EZMasterLootDB.history[1].item = "|cffa335ee[Brutality Blade]|r"
+    EML.Refresh()
+    assert(recentHistoryRows()[1].icon.texture == "Interface\\Icons\\INV_Sword_25",
+        "a test-mode award did not show its sample icon")
+    EZMasterLootDB.history[1].item = oldItem
     EML.Refresh()
 end
 assert(recent[1].parent == window.recentLootScroll.content

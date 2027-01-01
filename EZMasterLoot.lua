@@ -3690,12 +3690,21 @@ local function CreateHistorySearch()
     return input
 end
 
+-- Test-mode items have no item ID, so the game cannot look up their icons.
+EML.sampleIcons = {
+    ["Thunderfury, Blessed Blade of the Windseeker"] = "Interface\\Icons\\INV_Sword_39",
+    ["Brutality Blade"] = "Interface\\Icons\\INV_Sword_25",
+    ["Fiery Core"] = "Interface\\Icons\\INV_Misc_Gem_Pearl_04",
+}
+
 local function HistoryItemIcon(item, itemID)
+    local icon
     if itemID and C_Item and C_Item.GetItemIconByID then
-        return C_Item.GetItemIconByID(tonumber(itemID))
+        icon = C_Item.GetItemIconByID(tonumber(itemID))
     elseif GetItemIcon then
-        return GetItemIcon(item)
+        icon = GetItemIcon(item)
     end
+    return icon or (not itemID and EML.sampleIcons[item:match("%[(.-)%]") or item]) or nil
 end
 
 local function SetHistoryMethodColor(text, method)
@@ -6192,7 +6201,15 @@ for _, event in ipairs(events) do
     end
 end
 eventFrame:SetScript("OnEvent", function(self, event, ...)
-    if event == "LOOT_READY" or event == "LOOT_OPENED" then EML.StopDemo() end
+    if event == "LOOT_READY" or event == "LOOT_OPENED" then
+        EML.StopDemo()
+        -- Test mode hides the loot menu actions, so real master loot switches back to live.
+        if testMode and IsMasterLooter() then
+            print("|cff33ff99EZMasterLoot:|r Real loot opened, so test rolls were cleared.")
+            ClearAllRolls()
+            DisableTestMode()
+        end
+    end
     NativeAwardEvent(event, ...)
     if lootDebug[event] then
         lootDebug[event] = lootDebug[event] + 1
