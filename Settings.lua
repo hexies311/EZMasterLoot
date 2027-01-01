@@ -538,3 +538,5 @@ function EML.ToggleSettings()
     S.settingsFrame.scroll:SetVerticalScroll(0)
     S.settingsFrame:Show()
 end
+
+S.CreateSettings = CreateSettings

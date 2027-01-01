@@ -605,3 +605,4 @@ S.RequestAward, S.RunItemAction = RequestAward, RunItemAction
 S.RegisterNativeLootMenu, S.AbandonNativeAward = RegisterNativeLootMenu, AbandonNativeAward
 S.NativeAwardEvent, S.UpdateNativeAward = NativeAwardEvent, UpdateNativeAward
 S.RegisterNativeAwardTracking = RegisterNativeAwardTracking
+S.NativeLootSelection = NativeLootSelection
