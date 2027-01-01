@@ -160,11 +160,11 @@ do
         {label = "DISPLAY", controls = {
             settings.sizePlus, settings.showOnLootButton, settings.showOnMenuRollButton,
             settings.keepOpenButton, settings.activeRollBarButton, settings.minibarPlus,
-            settings.recentPlus}},
+            settings.recentPlus, settings.syncViewButton}},
     }
     for i, section in ipairs(sections) do
         local top = settingsText(section.label).point[3]
-        local bottom = sections[i + 1] and settingsText(sections[i + 1].label).point[3] or -584
+        local bottom = sections[i + 1] and settingsText(sections[i + 1].label).point[3] or -612
         local previousBottom = top - 14
         for _, control in ipairs(section.controls) do
             assert(control.point[3] < previousBottom and control.point[3] - control.height > bottom,
@@ -187,6 +187,7 @@ do
         {"Minibar", settings.activeRollBarButton},
         {"Minibar fade after", settings.minibarPlus},
         {"Recent loot shown", settings.recentPlus},
+        {"Follow loot master", settings.syncViewButton},
     }
     for _, row in ipairs(rows) do
         local label, control = settingsText(row[1]), row[2]

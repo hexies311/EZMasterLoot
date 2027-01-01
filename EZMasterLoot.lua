@@ -20,6 +20,7 @@ local defaults = {
     activeRollBarScale = 1,
     minibarSeconds = 5,
     plusEnabled = true,
+    syncView = true,
     recentLootLimit = 3,
     lootRules = "",
     discordLink = "",
@@ -1205,7 +1206,8 @@ local function RunPlusAction(player, action)
 end
 
 local function RollPlus(session, entry)
-    if session.finished then return entry.finalPlus end
+    -- A mirrored roll carries the loot master's counts, not this player's.
+    if session.finished or session.mirror then return entry.finalPlus end
     return PlusCount(entry.name, session.raidContext)
 end
 
@@ -1284,7 +1286,10 @@ function EML.CreateFade(region, fromAlpha, toAlpha, duration)
     return group
 end
 
-function EML.AddMinibarAwardResult(name, simulated, requested, item, icon)
+-- Recent awards stay in the shared state long enough to survive a retried message.
+EML.sharedAwards, EML.sharedAwardCount = {}, 0
+
+function EML.ShowAwardCard(name, simulated, requested, item, icon)
     table.insert(EML.activeRollResults, 1, {
         item = (simulated and "|cff33ff99[TEST]|r " or "") .. EML.DisplayItem(item),
         link = item,
@@ -1295,6 +1300,16 @@ function EML.AddMinibarAwardResult(name, simulated, requested, item, icon)
         expires = GetTime() + EZMasterLootDB.minibarSeconds,
     })
     EML.UpdateActiveRollBar()
+end
+
+function EML.AddMinibarAwardResult(name, simulated, requested, item, icon)
+    for i = #EML.sharedAwards, 1, -1 do
+        if GetTime() >= EML.sharedAwards[i].expires then table.remove(EML.sharedAwards, i) end
+    end
+    EML.sharedAwardCount = EML.sharedAwardCount + 1
+    table.insert(EML.sharedAwards, {id = EML.sharedAwardCount, name = name, simulated = simulated,
+        requested = requested, item = item, icon = icon, expires = GetTime() + 60})
+    EML.ShowAwardCard(name, simulated, requested, item, icon)
 end
 
 EML.escapePopups = {}
@@ -1714,7 +1729,18 @@ function EML.UpdateActiveRollBar()
     end
     local wasShown = frame:IsShown()
     frame:Show()
-    local roll = EML.demo and EML.demo.roll or GetActiveRoll()
+    local viewing = EML.Sync and EML.Sync.Active()
+    -- Announcing the rules or Discord link is the loot master's job.
+    for _, button in ipairs({frame.rulesButton, frame.discordButton}) do
+        if viewing then button:Hide() else button:Show() end
+    end
+    local roll
+    if EML.demo then
+        roll = EML.demo.roll
+    elseif viewing then
+        roll = EML.MirrorActiveRoll()
+    end
+    roll = roll or GetActiveRoll()
     local count = 0
     if roll then
         if frame.row.fadeUntil then
@@ -3039,7 +3065,7 @@ end
 local function CreateSettings()
     if settingsFrame then return end
     settingsFrame = CreateFrame("Frame", "EZMasterLootSettings", UIParent)
-    settingsFrame:SetSize(400, 602)
+    settingsFrame:SetSize(400, 630)
     settingsFrame:SetPoint("CENTER")
     settingsFrame:SetFrameStrata("DIALOG")
     settingsFrame:EnableMouse(true)
@@ -3063,7 +3089,7 @@ local function CreateSettings()
     settingsSection("DISTRIBUTION", -54, 100)
     settingsSection("ROLLS", -178, 66)
     settingsSection("GROUP LOOT", -268, 66)
-    settingsSection("DISPLAY", -356, 202)
+    settingsSection("DISPLAY", -356, 230)
 
     local function settingsLabel(label, y, detail)
         local title = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -3354,8 +3380,12 @@ local function CreateSettings()
         "Show one fewer recent award", "Show one more recent award",
         function() if mainFrame then EML.Refresh() end end)
 
+    simpleToggle("syncViewButton", "updateSyncViewButton", "Follow loot master", -574,
+        "syncView", "Show the loot master's rolls when someone else is loot master",
+        function() if mainFrame then EML.Refresh() end end)
+
     local saveHelp = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    saveHelp:SetPoint("TOP", 0, -584)
+    saveHelp:SetPoint("TOP", 0, -612)
     saveHelp:SetText("Changes save automatically")
 
     settingsFrame.bankEdit = bank
@@ -3392,6 +3422,7 @@ function EML.ToggleSettings()
     settingsFrame.updateShowOnMenuRollButton()
     settingsFrame.updateKeepOpenButton()
     settingsFrame.updateActiveRollBarButton()
+    settingsFrame.updateSyncViewButton()
     settingsFrame.updatePlusButton()
     settingsFrame.updateMasterLooter()
     settingsFrame:Show()
@@ -3406,7 +3437,8 @@ local function ClearRows()
     if rowsFrame.children then
         for _, child in ipairs(rowsFrame.children) do
             if (activeTab ~= "history" or child ~= mainFrame.historySearch)
-                and (activeTab ~= "rules" or not child.rulesCard) then
+                and (activeTab ~= "rules"
+                    or child.rulesCard ~= (EML.Sync and EML.Sync.Active() and "mirror" or "own")) then
                 child:Hide()
             end
             child:ClearAllPoints()
@@ -3731,13 +3763,12 @@ local function AddHistorySectionHeader(text, y)
     label:SetPoint("TOPLEFT", 4, y)
 end
 
-local function AddRecentHistory(y, playerClasses, itemSearch)
-    local history = EML.raid.History()
+local function AddRecentHistory(y, history, playerClasses, itemSearch)
     AddHistorySectionHeader("RECENT", y)
     y = y - 20
     if #history == 0 then
         if mainFrame.recentLootScroll then mainFrame.recentLootScroll:SetVerticalScroll(0) end
-        AddHint("No recent awards. Award loot to see it here.", y)
+        AddHint(EML.raid.readOnly and "No recent awards." or "No recent awards. Award loot to see it here.", y)
         y = y - 22
     else
         local count = math.min(EZMasterLootDB.recentLootLimit, #history)
@@ -4221,6 +4252,7 @@ local function AddHistoryItems(items, y, classes, playerClass, itemSearch)
         end)
         row.deleteButton.tooltip = itemSearch and "Delete this item's history for all players"
             or "Delete this player's history for this item"
+        if EML.raid.readOnly then row.deleteButton:Hide() else row.deleteButton:Show() end
         row.deleteButton:SetScript("OnClick", function()
             RequestHistoryDelete(deletePlayerKey, selectedGroup.key, selectedGroup.entries)
         end)
@@ -4285,13 +4317,19 @@ local function AddHistoryItems(items, y, classes, playerClass, itemSearch)
                 detail.roll:SetText(entry.roll and ("Roll: " .. tostring(entry.roll)) or "No roll")
                 local selectedEntry = entry
                 detail.deleteButton.tooltip = "Delete this award only"
+                if EML.raid.readOnly then detail.deleteButton:Hide() else detail.deleteButton:Show() end
                 detail.deleteButton:SetScript("OnClick", function()
                     RequestHistoryDelete(deletePlayerKey, selectedGroup.key, {selectedEntry}, selectedEntry)
                 end)
                 detail:SetScript("OnEnter", function(self)
-                    ShowHistoryRollTooltip(self, selectedEntry, classes)
+                    if EML.raid.readOnly then
+                        ShowHistoryItemTooltip(self, tostring(selectedEntry.item), "Roll details are not shared yet.")
+                    else
+                        ShowHistoryRollTooltip(self, selectedEntry, classes)
+                    end
                 end)
                 detail:SetScript("OnLeave", function(self)
+                    GameTooltip:Hide()
                     local tooltip = mainFrame.historyRollTooltip
                     if tooltip and tooltip.owner == self then
                         tooltip:Hide()
@@ -4626,7 +4664,9 @@ function EML.raid.AddUseButton(y)
 end
 
 local function RefreshHistory(y, classes)
-    local history = EML.raid.History()
+    local viewing = EML.raid.readOnly
+    local history = viewing and EML.Sync.History() or EML.raid.History()
+    local selectedRaid = not viewing and EML.raid.selected
     local players, playerNames, playerEntries, playerClasses, items, itemByKey = {}, {}, {}, {}, {}, {}
     local allPlayerNames = {}
     local searchItems, searchItemByKey = {}, {}
@@ -4643,8 +4683,8 @@ local function RefreshHistory(y, classes)
         group.entries[#group.entries + 1] = entry
         return group
     end
-    if EML.raid.selected then
-        for key, participant in pairs(EML.raid.selected.participants) do
+    if selectedRaid then
+        for key, participant in pairs(selectedRaid.participants) do
             allPlayerNames[key] = participant.name
             playerClasses[key] = participant.class
             if string.find(key, query, 1, true) then
@@ -4699,17 +4739,17 @@ local function RefreshHistory(y, classes)
     if not itemSearch and historyItem and not itemByKey[historyItem] then historyItem = nil end
 
     local function AddRecord(y)
-        y = EML.raid.AddUseButton(y)
+        if not viewing then y = EML.raid.AddUseButton(y) end
     local search = AcquireRow("historySearch", CreateHistorySearch)
     mainFrame.historySearch = search
     search:SetPoint("TOPLEFT", rowsFrame, "TOPLEFT", 0, y)
     if search:GetText() ~= historySearch then search:SetText(historySearch) end
     if historySearch == "" then search.placeholder:Show() else search.placeholder:Hide() end
     y = y - 34
-    y = AddRecentHistory(y, playerClasses, itemSearch)
+    y = AddRecentHistory(y, history, playerClasses, itemSearch)
 
     if #history == 0 and #players == 0 then
-        AddHint("No loot history yet. Award loot to build your history.", y)
+        AddHint(viewing and "No awards to show yet." or "No loot history yet. Award loot to build your history.", y)
         y = y - 24
     elseif itemSearch then
         y = AddHistoryItems(items, y, classes, nil, true)
@@ -4735,7 +4775,12 @@ local function RefreshHistory(y, classes)
             row.chevron:SetRotation(expanded and -math.pi / 2 or 0)
             row.expanded = expanded
             local count = #playerEntries[playerKey]
-            local standing = EML.raid.selected and EML.raid.selected.plusPlayers[playerKey]
+            local standing
+            if viewing then
+                standing = EML.Sync.Standing(playerKey)
+            elseif selectedRaid then
+                standing = selectedRaid.plusPlayers[playerKey]
+            end
             row.count:SetText(tostring(count))
             row.unit:SetText((count == 1 and "item" or "items")
                 .. (standing and ("  |cffffc66d+" .. standing.count .. "|r") or ""))
@@ -4753,12 +4798,12 @@ local function RefreshHistory(y, classes)
                 end
             end)
             row.deleteButton.tooltip = "Delete this player's loot history"
-            if count > 0 and expanded then row.deleteButton:Show() else row.deleteButton:Hide() end
+            if count > 0 and expanded and not viewing then row.deleteButton:Show() else row.deleteButton:Hide() end
             row.deleteButton:SetScript("OnClick", function()
                 RequestHistoryDelete(selectedPlayer, nil, playerEntries[selectedPlayer])
             end)
             row:SetScript("OnEnter", function(self)
-                if count > 0 then self.deleteButton:Show() end
+                if count > 0 and not viewing then self.deleteButton:Show() end
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:SetText(ColorPlayerName(playerNames[selectedPlayer], playerClasses[selectedPlayer]))
                 GameTooltip:Show()
@@ -4776,6 +4821,7 @@ local function RefreshHistory(y, classes)
     end
 
     -- With no raid records, Global is the only card, so it stays open.
+    if viewing then return AddRecord(y) end
     local open = not EML.raid.listOpen or not EML.raid.HasRecords()
     return EML.raid.RenderList(y, open and AddRecord or nil)
 end
@@ -4829,7 +4875,7 @@ end
 
 function EML.raid.CreateRulesCard(key, title)
     local card = CreateFrame("Frame", nil, rowsFrame)
-    card.rulesCard = true
+    card.rulesCard = "own"
     card:SetSize(329, 164)
     card:EnableMouse(true)
     EML.CreateCard(card, 0, 0, 329, 164)
@@ -4865,6 +4911,7 @@ function EML.raid.CreateRulesCard(key, title)
     edit:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     card:SetScript("OnMouseDown", function() edit:SetFocus() end)
     local hint = card:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    card.hint = hint
     hint:SetPoint("BOTTOMLEFT", 10, 15)
     hint:SetText("Posts to raid chat")
     card.announce = CreateActionButton(card)
@@ -4901,8 +4948,76 @@ function EML.RenderLootRules(y)
     return y - 20
 end
 
+function EML.raid.CreatePlusRow()
+    local r = CreateFrame("Frame", nil, rowsFrame)
+    r.background = r:CreateTexture(nil, "BACKGROUND")
+    r.background:SetAllPoints()
+    r.background:SetColorTexture(0.11, 0.12, 0.145, 0.95)
+    r.stripe = r:CreateTexture(nil, "ARTWORK")
+    r.stripe:SetPoint("TOPLEFT")
+    r.stripe:SetPoint("BOTTOMLEFT")
+    r.stripe:SetWidth(3)
+    r.text = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    r.text:SetPoint("LEFT", 12, 0)
+    r.text:SetWidth(164)
+    r.text:SetJustifyH("LEFT")
+    r.text:SetWordWrap(false)
+    r.countBox = r:CreateTexture(nil, "ARTWORK")
+    r.countBox:SetPoint("LEFT", 188, 0)
+    r.countBox:SetSize(98, 24)
+    r.countBox:SetColorTexture(0.055, 0.06, 0.075, 1)
+    EML.RoundTexture(r.countBox)
+    r.countBox:SetColorTexture(0.055, 0.06, 0.075, 1)
+    r.plus = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    r.plus:SetPoint("CENTER", r.countBox, "CENTER", 0, 0)
+    r.plus:SetWidth(40)
+    r.plus:SetWordWrap(false)
+    r.iconButtons = {}
+    -- name, texture, left edge, width, icon size
+    for _, spec in ipairs({
+        {"-", "minus", 190, 26, 14},
+        {"+", "plus", 258, 26, 14},
+        {"MENU", "more", 300, 20, 16},
+    }) do
+        local button = CreateDeleteButton(r)
+        button:SetSize(spec[4], 20)
+        button:SetPoint("RIGHT", r, "LEFT", spec[3] + spec[4], 0)
+        button.icon:SetSize(spec[5], spec[5])
+        button.icon:SetTexture("Interface\\AddOns\\" .. ADDON .. "\\media\\" .. spec[2] .. ".tga")
+        if spec[1] ~= "MENU" then
+            button.key = button:CreateTexture(nil, "BACKGROUND")
+            button.key:SetAllPoints()
+            EML.RoundTexture(button.key)
+            button.key:SetColorTexture(0.165, 0.18, 0.215, 1)
+            button.color = {0.91, 0.92, 0.93}
+            button.icon:SetVertexColor(unpack(button.color))
+        end
+        button.hoverColor = {1, 0.78, 0.43}
+        r.iconButtons[spec[1]] = button
+    end
+    r:SetSize(329, 30)
+    return r
+end
+
+function EML.raid.FillPlusRow(row, player, class)
+    row.text:SetText(player.name)
+    SetClassTextColor(row.text, class, 1, 0.82, 0)
+    local color = RAID_CLASS_COLORS and class and RAID_CLASS_COLORS[class]
+    if color then
+        row.stripe:SetColorTexture(color.r, color.g, color.b, 1)
+    else
+        row.stripe:SetColorTexture(1, 0.82, 0, 1)
+    end
+    row.plus:SetText("+" .. player.count)
+    if player.count > 0 then
+        row.plus:SetTextColor(1, 0.78, 0.43)
+    else
+        row.plus:SetTextColor(0.42, 0.45, 0.50)
+    end
+end
+
 -- Standings heading and its controls, pinned above the scrolling player list.
-function EML.raid.StandingsHeader(hasPlayers)
+function EML.raid.StandingsHeader(hasPlayers, shared)
     local header = mainFrame.plusHeader
     if not header then
         header = CreateFrame("Frame", nil, mainFrame)
@@ -4933,6 +5048,18 @@ function EML.raid.StandingsHeader(hasPlayers)
         header.cancel = CreateActionButton(header)
         header.cancel:SetPoint("TOPLEFT", header, "TOPLEFT", 259, -46)
         mainFrame.plusHeader = header
+    end
+
+    if shared then
+        header.name:SetText(shared.name)
+        header.detail:SetText(shared.detail)
+        for _, control in ipairs({header.reset, header.clear, header.prompt, header.confirm, header.cancel}) do
+            control:Hide()
+        end
+        header:SetSize(329, 42)
+        header:Show()
+        mainFrame.scroll:SetPoint("TOPLEFT", 12, -124)
+        return
     end
 
     local raid = EML.raid.active
@@ -5025,8 +5152,12 @@ function EML.Refresh()
             .. ColorPlayerName(dialog.recipientName, PlusClass(classes, dialog.recipientName)))
     end
     
-    if activeTab == "rules" then
+    if activeTab == "rules" and EML.Sync and EML.Sync.Active() then
+        y = EML.RenderMirrorRules(y)
+    elseif activeTab == "rules" then
         y = EML.RenderLootRules(y)
+    elseif activeTab == "plus" and EML.Sync and EML.Sync.Active() then
+        y = EML.RenderMirrorStandings(y, classes)
     elseif activeTab == "plus" and not testMode and EML.raid.zone and not EML.raid.active then
         AddHint("Select or start a raid in History to use raid standings.", y)
         y = y - 24
@@ -5044,72 +5175,9 @@ function EML.Refresh()
         else
             for _, player in ipairs(players) do
                 local selected = player
-                local row = AcquireRow("plusPlayer", function()
-                    local r = CreateFrame("Frame", nil, rowsFrame)
-                    r.background = r:CreateTexture(nil, "BACKGROUND")
-                    r.background:SetAllPoints()
-                    r.background:SetColorTexture(0.11, 0.12, 0.145, 0.95)
-                    r.stripe = r:CreateTexture(nil, "ARTWORK")
-                    r.stripe:SetPoint("TOPLEFT")
-                    r.stripe:SetPoint("BOTTOMLEFT")
-                    r.stripe:SetWidth(3)
-                    r.text = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-                    r.text:SetPoint("LEFT", 12, 0)
-                    r.text:SetWidth(164)
-                    r.text:SetJustifyH("LEFT")
-                    r.text:SetWordWrap(false)
-                    r.countBox = r:CreateTexture(nil, "ARTWORK")
-                    r.countBox:SetPoint("LEFT", 188, 0)
-                    r.countBox:SetSize(98, 24)
-                    r.countBox:SetColorTexture(0.055, 0.06, 0.075, 1)
-                    EML.RoundTexture(r.countBox)
-                    r.countBox:SetColorTexture(0.055, 0.06, 0.075, 1)
-                    r.plus = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-                    r.plus:SetPoint("CENTER", r.countBox, "CENTER", 0, 0)
-                    r.plus:SetWidth(40)
-                    r.plus:SetWordWrap(false)
-                    r.iconButtons = {}
-                    -- name, texture, left edge, width, icon size
-                    for _, spec in ipairs({
-                        {"-", "minus", 190, 26, 14},
-                        {"+", "plus", 258, 26, 14},
-                        {"MENU", "more", 300, 20, 16},
-                    }) do
-                        local button = CreateDeleteButton(r)
-                        button:SetSize(spec[4], 20)
-                        button:SetPoint("RIGHT", r, "LEFT", spec[3] + spec[4], 0)
-                        button.icon:SetSize(spec[5], spec[5])
-                        button.icon:SetTexture("Interface\\AddOns\\" .. ADDON .. "\\media\\" .. spec[2] .. ".tga")
-                        if spec[1] ~= "MENU" then
-                            button.key = button:CreateTexture(nil, "BACKGROUND")
-                            button.key:SetAllPoints()
-                            EML.RoundTexture(button.key)
-                            button.key:SetColorTexture(0.165, 0.18, 0.215, 1)
-                            button.color = {0.91, 0.92, 0.93}
-                            button.icon:SetVertexColor(unpack(button.color))
-                        end
-                        button.hoverColor = {1, 0.78, 0.43}
-                        r.iconButtons[spec[1]] = button
-                    end
-                    return r
-                end)
-                row:SetSize(329, 30)
+                local row = AcquireRow("plusPlayer", EML.raid.CreatePlusRow)
                 row:SetPoint("TOPLEFT", 0, y)
-                row.text:SetText(selected.name)
-                local class = PlayerClass(classes, selected.name, selected)
-                SetClassTextColor(row.text, class, 1, 0.82, 0)
-                local color = RAID_CLASS_COLORS and class and RAID_CLASS_COLORS[class]
-                if color then
-                    row.stripe:SetColorTexture(color.r, color.g, color.b, 1)
-                else
-                    row.stripe:SetColorTexture(1, 0.82, 0, 1)
-                end
-                row.plus:SetText("+" .. selected.count)
-                if selected.count > 0 then
-                    row.plus:SetTextColor(1, 0.78, 0.43)
-                else
-                    row.plus:SetTextColor(0.42, 0.45, 0.50)
-                end
+                EML.raid.FillPlusRow(row, selected, PlayerClass(classes, selected.name, selected))
                 for _, action in ipairs(plusActions) do
                     local selectedAction = action
                     local button = row.iconButtons[action[1]]
@@ -5149,8 +5217,13 @@ function EML.Refresh()
                 y = AddPlusDeleteControls(y, selected)
             end
         end
+    elseif activeTab == "history" and EML.Sync and EML.Sync.Active() then
+        y = EML.RenderMirrorHistory(y, classes)
     elseif activeTab == "history" then
+        EML.raid.readOnly = false
         y = RefreshHistory(y, classes)
+    elseif EML.Sync and EML.Sync.Active() then
+        y = EML.RenderMirror(y, classes)
     else
         -- Loot tab (default)
         if testMode then
@@ -5587,8 +5660,486 @@ function EML.Refresh()
     rowsFrame:SetHeight(math.max(1, -y + 10))
 end
 
+EML.IsMasterLooter = IsMasterLooter
+function EML.IsTesting()
+    return testMode
+end
+
+-- What the loot master shares. A record is resent when its signature changes.
+function EML.SyncSnapshot(now)
+    local records = {}
+    local function add(key, fields, extra)
+        for i, value in ipairs(fields) do
+            fields[i] = IsReadable(value) and tostring(value or ""):gsub("[\t\n]", " ") or "?"
+        end
+        -- Long links must still fit in one addon message.
+        if fields[1] and #fields[1] > 160 then fields[1] = fields[1]:match("%[.-%]") or fields[1]:sub(1, 160) end
+        local signature = table.concat(fields, "\t")
+        local wire = signature
+        if extra then wire = extra(fields) end
+        records[#records + 1] = {key = key, signature = signature, wire = wire}
+    end
+    for index, data in ipairs(lootSlots) do
+        local linked = GetActiveRollForSlot(data.slot)
+        add("L" .. index, {data.link or data.name or ItemName(data.slot), data.icon or "",
+            linked and linked.id or "", currentActiveSlot == data.slot and 1 or 0,
+            not testMode and currentCorpseName or ""})
+    end
+    for _, roll in ipairs(trackedRolls) do
+        for _, entry in ipairs(roll.rolls) do
+            add("E" .. roll.id .. ":" .. entry.name, {
+                entry.value, entry.kind,
+                roll.plusEnabled and entry.kind == "MS" and RollPlus(roll, entry) or 0,
+                rollCopies.WasAwarded(roll, entry.name) and 1 or 0,
+            })
+        end
+        -- The time left changes constantly, so it is sent along but not part of the signature.
+        add("R" .. roll.id, {
+            roll.item, roll.icon or "", roll.duration, roll.finished and 1 or 0, roll.plusEnabled and 1 or 0,
+            roll.trackingInterrupted and 1 or 0, roll.testMode and 1 or 0,
+        }, function(fields)
+            local remaining = roll.finished and 0 or math.max(0, math.ceil(roll.deadline - now))
+            return table.concat({fields[1], fields[2], fields[3], remaining, fields[4], fields[5],
+                fields[6], fields[7]}, "\t")
+        end)
+    end
+    for _, award in ipairs(EML.sharedAwards) do
+        if now < award.expires then
+            add("A" .. award.id, {award.item, award.icon or "", award.name,
+                award.requested and 1 or 0, award.simulated and 1 or 0})
+        end
+    end
+
+    -- Standings and rules come after the live records, so rolls are always sent first.
+    local state, raid = EML.SyncRaid()
+    add("M", {state, raid and raid.name or "", raid and raid.started or "", raid and raid.label or "",
+        EZMasterLootDB.plusEnabled and 1 or 0, raid and raid.id or ""})
+    if state ~= "none" and EZMasterLootDB.plusEnabled then
+        local players = state == "test" and EML.raid.Players() or raid and raid.plusPlayers
+            or EZMasterLootDB.plusPlayers
+        for key, player in pairs(players) do
+            add("P:" .. key, {player.name, player.count, player.class or ""})
+        end
+    end
+    for _, key in ipairs({"lootRules", "discordLink"}) do
+        local text, position, part = EZMasterLootDB[key], 1, 0
+        while position <= #text do
+            local stop = math.min(position + 149, #text)
+            -- Never split a multi-byte character.
+            while stop < #text and stop > position and text:byte(stop + 1) >= 128 and text:byte(stop + 1) < 192 do
+                stop = stop - 1
+            end
+            part = part + 1
+            add("T" .. key .. ":" .. part, {text:sub(position, stop)})
+            position = stop + 1
+        end
+    end
+
+    -- History is the largest part, so it goes last, newest award first.
+    if state ~= "none" then
+        local source = state == "raid" and raid.history or EZMasterLootDB.history
+        -- Numbered oldest first, so a higher number is always a newer award.
+        for i = #source, 1, -1 do
+            if not EML.historyIDs[source[i]] then
+                EML.lastHistoryID = EML.lastHistoryID + 1
+                EML.historyIDs[source[i]] = EML.lastHistoryID
+            end
+        end
+        for _, entry in ipairs(source) do
+            -- Outside a raid record, only tonight's awards (or the simulated ones in test mode) are shared.
+            if state == "raid" or (state == "test" and entry.simulated)
+                or (state == "global" and not entry.simulated and entry.at and time() - entry.at < 43200) then
+                local item = tostring(entry.item or "Unknown item")
+                if #item > 130 then item = item:match("%[.-%]") or item:sub(1, 130) end
+                add("H" .. EML.historyIDs[entry], {item, entry.recipient or "Unknown", entry.class or "",
+                    entry.method or "Unknown", entry.roll or "", entry.time or "", entry.simulated and 1 or 0})
+            end
+        end
+    end
+    return records
+end
+
+EML.historyIDs, EML.lastHistoryID = setmetatable({}, {__mode = "k"}), 0
+
+-- The raid viewers are shown: the active one, or the last one after stepping outside it.
+function EML.SyncRaid()
+    if testMode then return "test" end
+    if EML.raid.active then
+        EML.raid.shared = EML.raid.active
+    elseif EML.raid.zone then
+        return "none"
+    end
+    for _, raid in ipairs(EZMasterLootDB.raids) do
+        if raid == EML.raid.shared then return "raid", raid end
+    end
+    return "global"
+end
+
+local function AddMirrorStatus(y)
+    local age = EML.Sync.Age()
+    if age >= EML.Sync.STALE_SECONDS then
+        AddHint("Connection lost. Last updated " .. math.floor(age) .. "s ago.", y)
+        y = y - 24
+    end
+    return y
+end
+
+function EML.RenderMirrorStandings(y, classes)
+    local info, players = EML.Sync.Standings()
+    if not info then
+        AddHint("Waiting for the loot master's standings.", y)
+        return y - 24
+    end
+    local title, detail = "Global", "Not tied to a raid"
+    if info.state == "test" then
+        title, detail = "|cffffc66dTEST MODE|r", "Simulated standings"
+    elseif info.state == "raid" then
+        title, detail = info.name, EML.raid.FormatDate(info)
+    elseif info.state == "none" then
+        title, detail = "Standings", "No raid record selected"
+    end
+    EML.raid.StandingsHeader(false, {name = title, detail = detail .. "  |  read only"})
+    y = AddMirrorStatus(y)
+    if info.state == "none" then
+        AddHint("The loot master has not chosen a raid record.", y)
+        return y - 24
+    elseif not info.plusEnabled then
+        AddHint("The loot master has MS > OS +1 turned off.", y)
+        return y - 24
+    elseif #players == 0 then
+        AddHint("No players recorded yet.", y)
+        return y - 24
+    end
+    for _, player in ipairs(players) do
+        local row = AcquireRow("mirrorPlayer", function()
+            local r = EML.raid.CreatePlusRow()
+            for _, button in pairs(r.iconButtons) do button:Hide() end
+            return r
+        end)
+        row:SetPoint("TOPLEFT", 0, y)
+        EML.raid.FillPlusRow(row, player, PlayerClass(classes, player.name, player))
+        y = y - 33
+    end
+    return y
+end
+
+function EML.RenderMirrorHistory(y, classes)
+    EML.raid.readOnly = true
+    local leader = CleanName(EML.Sync.Leader())
+    AddLabel(rowsFrame, "Viewing " .. ColorPlayerName(leader, PlusClass(classes, leader))
+        .. "'s history  |cff9ba1adread only|r", y, "GameFontHighlight")
+    y = AddMirrorStatus(y - 22)
+    local info = EML.Sync.Standings()
+    if not info or info.state == "none" then
+        -- The search box is otherwise kept across redraws.
+        if mainFrame.historySearch then mainFrame.historySearch:Hide() end
+        AddHint(info and "The loot master has not chosen a raid record."
+            or "Waiting for the loot master's history.", y)
+        return y - 24
+    end
+    local title = "Outside a raid record, last 12 hours"
+    if info.state == "test" then
+        title = "|cffffc66dTEST MODE|r  simulated awards"
+    elseif info.state == "raid" then
+        title = info.name .. "  |cff9ba1ad" .. EML.raid.FormatDate(info) .. "|r"
+    end
+    AddLabel(rowsFrame, title, y, "GameFontNormal")
+    return RefreshHistory(y - 22, classes)
+end
+
+function EML.RenderMirrorRules(y)
+    local leader = CleanName(EML.Sync.Leader())
+    AddLabel(rowsFrame, "Viewing " .. ColorPlayerName(leader, PlusClass(RosterClasses(), leader))
+        .. "'s rules  |cff9ba1adread only|r", y, "GameFontHighlight")
+    y = AddMirrorStatus(y - 24)
+    for _, field in ipairs({{"lootRules", "Loot rules"}, {"discordLink", "Discord"}}) do
+        local key = field[1]
+        local card = AcquireRow(key .. "MirrorCard", function()
+            local c = EML.raid.CreateRulesCard(key, field[2])
+            c.rulesCard = "mirror"
+            c.announce:Hide()
+            c.hint:SetText("Click the text to select and copy it")
+            -- Still an edit box so the text can be copied; typing is undone.
+            c.edit:SetScript("OnTextChanged", function(self)
+                if self:GetText() ~= c.value then self:SetText(c.value) end
+            end)
+            c.edit:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+            return c
+        end)
+        card:SetPoint("TOPLEFT", rowsFrame, "TOPLEFT", 0, y)
+        card.value = EML.Sync.Text(key)
+        if card.edit:GetText() ~= card.value then card.edit:SetText(card.value) end
+        y = y - 172
+    end
+    return y
+end
+
+function EML.MirrorActiveRoll()
+    if EML.Sync.Age() >= EML.Sync.STALE_SECONDS then return nil end
+    for _, roll in ipairs(EML.Sync.Rolls()) do
+        if not roll.finished then return roll end
+    end
+end
+
+local function RedrawMirror()
+    if mainFrame and mainFrame:IsShown() then EML.Refresh() else EML.UpdateActiveRollBar() end
+end
+
+function EML.SyncChanged()
+    if EML.Sync.Active() then
+        for _, roll in ipairs(EML.Sync.Rolls()) do
+            if not roll.finished then
+                roll.watched = true
+            elseif roll.watched then
+                roll.watched = nil
+                local leader, ties = rollCopies.Leader(roll)
+                local text = "|cffb0b0b0No rolls received|r"
+                if leader then
+                    local name = ColorPlayerName(leader.name, PlusClass(RosterClasses(), leader.name))
+                    text = (ties > 1 and "|cffffc66dTie (" .. ties .. "):|r [" or "|cff80e699Winner:|r [")
+                        .. leader.kind .. "] " .. name .. " (" .. leader.value .. ")"
+                end
+                if roll.trackingInterrupted then text = "|cffff7777Verify:|r " .. text end
+                local bar = EML.activeRollBar
+                table.insert(EML.activeRollResults, 1, {
+                    item = (roll.testMode and "|cff33ff99[TEST]|r " or "") .. EML.DisplayItem(roll.item),
+                    link = roll.item, icon = roll.icon, text = text,
+                    expires = GetTime() + EZMasterLootDB.minibarSeconds,
+                    shownInMinibar = bar and bar:IsShown() and bar.row:IsShown() and bar.row.rollSession == roll,
+                })
+            end
+        end
+    end
+    RedrawMirror()
+end
+
+local mirrorClock
+function EML.UpdateMirror(now)
+    if not (EML.Sync and EML.Sync.Active()) then return end
+    local roll, age = EML.MirrorActiveRoll(), EML.Sync.Age()
+    local clock = (roll and math.max(0, math.ceil(roll.deadline - now)) or "")
+        .. ":" .. (age >= EML.Sync.STALE_SECONDS and math.floor(age / 15) or "")
+    if clock ~= mirrorClock then
+        mirrorClock = clock
+        RedrawMirror()
+    end
+    if not roll then return end
+    if mainFrame and mainFrame:IsShown() and activeTab == "loot" then
+        for i = 1, (rowsFrame.used.rollBar or 0) do
+            local bar = rowsFrame.pool.rollBar[i]
+            if bar.rollSession == roll then UpdateRollBar(bar, roll, now) end
+        end
+    end
+    local minibar = EML.activeRollBar
+    if minibar and minibar:IsShown() and minibar.row:IsShown() then
+        EML.UpdateCountdownBar(minibar.row.progress, roll, now, 200)
+    end
+end
+
+-- The Loot tab for someone following the loot master: everything shown, nothing to press.
+function EML.RenderMirror(y, classes)
+    local leader = CleanName(EML.Sync.Leader())
+    AddLabel(rowsFrame, "Viewing " .. ColorPlayerName(leader, PlusClass(classes, leader))
+        .. "'s loot  |cff9ba1adread only|r", y, "GameFontHighlight")
+    y = y - 24
+    local age = EML.Sync.Age()
+    if age >= EML.Sync.STALE_SECONDS then
+        AddHint("Connection lost. Last updated " .. math.floor(age) .. "s ago.", y)
+        y = y - 24
+    end
+
+    local function itemRow(data)
+        local item = data.item
+        local row = AcquireRow("mirrorItem", function()
+            local r = CreateListRow("loot")
+            r.subtitle = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            r.subtitle:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 10, 1)
+            return r
+        end)
+        row:SetSize(329, 50)
+        row:SetPoint("TOPLEFT", 0, y)
+        row.text:ClearAllPoints()
+        if data.subtitle then
+            row.text:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 10, -2)
+        else
+            row.text:SetPoint("LEFT", row.icon, "RIGHT", 10, 0)
+        end
+        row.subtitle:SetText(data.subtitle or "")
+        row.text:SetText(EML.DisplayItem(item))
+        row.icon:SetTexture(data.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+        local red, green, blue = ItemAccent(item)
+        row.qualityEdge:SetColorTexture(red, green, blue, 0.85)
+        row.iconBorder:SetColorTexture(red, green, blue, 0.9)
+        SetRowSelected(row, data.selected)
+        row.background:SetColorTexture(0.11, 0.115, 0.14, 1)
+        row.trackingLabel:Hide()
+        row:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            if item:find("|Hitem:", 1, true) and GameTooltip.SetHyperlink then
+                GameTooltip:SetHyperlink(item)
+            else
+                GameTooltip:SetText(item)
+            end
+            GameTooltip:Show()
+        end)
+        row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        y = y - 54
+    end
+
+    local function createRollRow()
+        local row = CreateListRow("roll")
+        row.stripe = row:CreateTexture(nil, "ARTWORK")
+        row.stripe:SetPoint("TOPLEFT")
+        row.stripe:SetPoint("BOTTOMLEFT")
+        row.stripe:SetWidth(3)
+        row.topEdge:Hide()
+        row.rank = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.rank:SetPoint("LEFT", 10, 0)
+        row.rank:SetWidth(16)
+        row.rank:SetTextColor(0.55, 0.58, 0.64)
+        row.crown:SetPoint("LEFT", 10, 0)
+        row.tieBadge:SetPoint("LEFT", 7, 0)
+        row.text:SetPoint("LEFT", 32, 0)
+        -- With no award buttons, the columns sit further right so full names fit.
+        row.specBox = row:CreateTexture(nil, "ARTWORK")
+        row.specBox:SetPoint("LEFT", 194, 0)
+        row.specBox:SetSize(30, 18)
+        EML.RoundTexture(row.specBox)
+        row.specBox:SetColorTexture(0.055, 0.06, 0.075, 1)
+        row.spec = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.spec:SetPoint("CENTER", row.specBox, "CENTER", 0, 0)
+        row.plus:SetPoint("LEFT", 224, 0)
+        row.plus:SetWidth(32)
+        row.score:SetFontObject("GameFontNormalLarge")
+        row.score:SetPoint("LEFT", 254, 0)
+        row.score:SetTextColor(0.91, 0.92, 0.93)
+        row.won = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        row.won:SetPoint("RIGHT", -7, 0)
+        row.won:SetText("WON")
+        return row
+    end
+
+    local function rollPanel(roll)
+        AddLabel(rowsFrame, (roll.testMode and "|cff33ff99[TEST]|r " or "")
+            .. (roll.finished and "ROLL COMPLETE" or "ACTIVE ROLL"), y - 8, "GameFontNormalLarge")
+        if not roll.finished then
+            local countdown = AddLabel(rowsFrame, "|cffffc66d"
+                .. math.max(0, math.ceil(roll.deadline - GetTime())) .. "s|r", y - 8, "GameFontNormalLarge")
+            countdown:ClearAllPoints()
+            countdown:SetPoint("TOPRIGHT", rowsFrame, "TOPLEFT", 325, y - 8)
+        end
+        local background = AcquireRow("rollBarBackground", function()
+            return rowsFrame:CreateTexture(nil, "BACKGROUND")
+        end)
+        background:SetPoint("TOPLEFT", 0, y - 46)
+        background:SetSize(329, 5)
+        background:SetColorTexture(0.165, 0.18, 0.215, 1)
+        local bar = AcquireRow("rollBar", function() return rowsFrame:CreateTexture(nil, "ARTWORK") end)
+        bar:SetPoint("TOPLEFT", 0, y - 46)
+        bar:SetSize(329, 5)
+        bar.rollSession = roll
+        UpdateRollBar(bar, roll, GetTime())
+        local best, ties = rollCopies.Leader(roll)
+        local status = "|cff80d997Main spec|r / |cff86b9edOff spec|r"
+        if best and ties > 1 then
+            status = "|cffffc66d" .. (roll.finished and "TIE (" or "TIED LEAD (")
+                .. ties .. (roll.finished and ") - reroll required" or ")") .. "|r"
+        elseif best and roll.awarded then
+            status = "NEXT: " .. ColorPlayerName(best.name, PlusClass(classes, best.name))
+                .. " (" .. best.value .. ")"
+        elseif not best and roll.awarded and #roll.rolls > 0 then
+            status = "ALL ROLLERS AWARDED"
+        end
+        if roll.trackingInterrupted then status = "|cffff7866TRACKING INTERRUPTED|r" end
+        local statusLabel = AddLabel(rowsFrame, status, y - 28, "GameFontHighlightSmall")
+        statusLabel:SetWidth(321)
+        statusLabel:SetWordWrap(false)
+        y = y - 58
+        if #roll.rolls == 0 then
+            AddLabel(rowsFrame, roll.finished and "|cff9ba1adNo rolls received.|r"
+                or "|cff9ba1adWaiting for rolls...|r", y - 4, "GameFontHighlightSmall")
+            y = y - 28
+        end
+        for rank, entry in ipairs(roll.rolls) do
+            local r = AcquireRow("mirrorRoll", createRollRow)
+            r:SetSize(329, 34)
+            r:SetPoint("TOPLEFT", 0, y)
+            local won = rollCopies.WasAwarded(roll, entry.name)
+            local leading = best and not won and SameRollPriority(roll, entry, best)
+            local class = PlusClass(classes, entry.name)
+            local color = RAID_CLASS_COLORS and class and RAID_CLASS_COLORS[class]
+            if color then
+                r.stripe:SetColorTexture(color.r, color.g, color.b, 1)
+            else
+                r.stripe:SetColorTexture(0.36, 0.39, 0.44, 1)
+            end
+            if leading then
+                r.background:SetColorTexture(0.22, 0.18, 0.11, 0.95)
+            else
+                r.background:SetColorTexture(0.11, 0.12, 0.145, 0.95)
+            end
+            if leading and ties == 1 and not roll.awarded and not roll.trackingInterrupted then
+                r.crown:SetVertexColor(1, roll.finished and 0.82 or 0.67, roll.finished and 0.38 or 0.25)
+                r.crown:Show()
+            else
+                r.crown:Hide()
+            end
+            if leading and ties > 1 and not roll.trackingInterrupted then r.tieBadge:Show() else r.tieBadge:Hide() end
+            r.rank:SetText(tostring(rank))
+            if r.crown:IsShown() or r.tieBadge:IsShown() then r.rank:Hide() else r.rank:Show() end
+            r.text:SetWidth(158)
+            r.text:SetText(ColorPlayerName(entry.name, class))
+            r.text:SetTextColor(1, 0.82, 0)
+            r.spec:SetText(entry.kind)
+            if entry.kind == "MS" then
+                r.spec:SetTextColor(0.50, 0.85, 0.60)
+            else
+                r.spec:SetTextColor(0.53, 0.73, 0.93)
+            end
+            r.plus:SetText(roll.plusEnabled and (entry.kind == "MS" and ("+" .. entry.finalPlus) or "-") or "")
+            r.score:SetText(tostring(entry.value))
+            if won then r.won:Show() else r.won:Hide() end
+            y = y - 37
+        end
+        y = y - 12
+    end
+
+    -- Same order as the loot master's tab: each roll under its item, the selected item first.
+    local unplaced, shown, hasSelected = {}, {}, false
+    for _, roll in ipairs(EML.Sync.Rolls()) do unplaced[roll.id] = roll end
+    for _, data in ipairs(EML.Sync.Loot()) do
+        local slot = {item = data.item, icon = data.icon, subtitle = data.subtitle,
+            selected = data.selected, roll = unplaced[data.rollID]}
+        if data.rollID then unplaced[data.rollID] = nil end
+        if slot.selected then
+            table.insert(shown, 1, slot)
+            hasSelected = true
+        else
+            shown[#shown + 1] = slot
+        end
+    end
+    for _, roll in ipairs(EML.Sync.Rolls()) do
+        if unplaced[roll.id] then shown[#shown + 1] = {item = roll.item, icon = roll.icon, roll = roll} end
+    end
+    if #shown == 0 then
+        AddHint("Waiting for the loot master to open loot.", y)
+        y = y - 24
+    end
+    for index, slot in ipairs(shown) do
+        if index == 2 and hasSelected then
+            AddLabel(rowsFrame, "|cff8c94a6NEXT ITEMS|r", y - 8, "GameFontHighlightSmall")
+            y = y - 28
+        end
+        itemRow(slot)
+        if slot.roll then rollPanel(slot.roll) end
+    end
+    return y
+end
+
 function EML.raid.ShowPrompt()
     if testMode or not EML.raid.promptRequested or not mainFrame then return end
+    -- Someone following the loot master has no record of their own to choose.
+    if EML.Sync and EML.Sync.Active() then return end
     EML.raid.promptRequested = nil
     EML.raid.OpenHistory()
     confirmClearPlus = false
@@ -6130,6 +6681,7 @@ eventFrame:SetScript("OnUpdate", function()
     local expired = false
     local now = GetTime()
     EML.UpdateDemo(now)
+    EML.UpdateMirror(now)
     for i = #EML.activeRollResults, 1, -1 do
         local result = EML.activeRollResults[i]
         if result.fadeUntil and now >= result.fadeUntil then
@@ -6251,7 +6803,9 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
             end
             lootSlots, currentCorpseID, currentCorpseName, currentActiveSlot = {}, nil, nil, nil
             attachConfirmation = nil
-            if mainFrame and not EZMasterLootDB.keepOpenAfterLoot then mainFrame:Hide() end
+            -- A viewer opening their own loot keeps the window they are following along in.
+            local viewing = EML.Sync and EML.Sync.Active()
+            if mainFrame and not viewing and not EZMasterLootDB.keepOpenAfterLoot then mainFrame:Hide() end
             if #trackedRolls > 0 or (mainFrame and mainFrame:IsShown()) then EML.Refresh() end
             return
         end
@@ -6334,7 +6888,9 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
         currentCorpseID = nil
         currentCorpseName = nil
         currentActiveSlot = nil
-        if mainFrame and not EZMasterLootDB.keepOpenAfterLoot then mainFrame:Hide() end
+        if mainFrame and not (EML.Sync and EML.Sync.Active()) and not EZMasterLootDB.keepOpenAfterLoot then
+            mainFrame:Hide()
+        end
         EML.Refresh()
     elseif event == "CHAT_MSG_SYSTEM" then
         OnSystemMessage(...)
@@ -6403,6 +6959,8 @@ SlashCmdList["EZMASTERLOOT"] = function(msg)
         else
             print("Last open: none since reload")
         end
+    elseif msg == "sync" then
+        EML.Sync.PrintStatus()
     elseif msg == "debug" then
         print("|cff33ff99EZMasterLoot DEBUG INFO:|r")
         print("Test Mode: " .. tostring(testMode))

@@ -275,6 +275,7 @@ end
 C_CVar = {GetCVar = GetCVar, SetCVar = SetCVar}
 EML = {}
 assert(loadfile("NativeAssignSkin.lua"))("EZMasterLoot", EML)
+assert(loadfile("Sync.lua"))("EZMasterLoot", EML)
 loadAddon = assert(loadfile("EZMasterLoot.lua"))
 loadAddon("EZMasterLoot", EML)
 -- Tests use their own unclassed sample rollers, independent of the shipped names.
