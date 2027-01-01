@@ -20,14 +20,14 @@ do
         return count
     end
     assert(coreCount() == 2, "test mode did not provide two identical drops")
-    EML.StartRoll(-3, "MS")
+    EML.StartRoll(-3)
     clock = clock + EZMasterLootDB.rollSeconds
     eventFrame.scripts.OnUpdate(eventFrame)
-    EML.StartRoll(-4, "OS")
-    assert(coreCount() == 2 and #EZMasterLootDB.history == 0 and visibleText("OFF SPEC")
+    EML.StartRoll(-4)
+    assert(coreCount() == 2 and #EZMasterLootDB.history == 0 and visibleText("Off spec")
         and visibleText("ACTIVE ROLL"), "test mode could not restart an undistributed completed roll")
     SlashCmdList.EZMASTERLOOT("clear")
-    EML.StartRoll(-3, "MS")
+    EML.StartRoll(-3)
     clock = clock + EZMasterLootDB.rollSeconds
     eventFrame.scripts.OnUpdate(eventFrame)
     local staleGive = rollButton(rollRow("TestPlayerA"), "GIVE").scripts.OnClick
@@ -36,10 +36,20 @@ do
         and rollButton(rollRow("TestPlayerA"), "WON") and rollButton(rollRow("TestPlayerB"), "GIVE")
         and visibleText("NEXT:"),
         "first simulated award did not retain the roll and mark its winner")
+    -- The selected card stays on the remaining copy, above the other items.
+    local function topCard()
+        for _, frame in ipairs(frames) do
+            if frame.kind == "Button" and frame.selection and isVisible(frame)
+                and frame.selection.shown and frame.point[3] > -40 then return frame.text.label end
+        end
+    end
+    assert(topCard() and topCard():find("Fiery Core", 1, true), "the remaining copy did not stay on top")
     staleGive()
     assert(coreCount() == 1 and #EZMasterLootDB.history == 1,
         "stale simulated award distributed the same copy twice")
     rollButton(rollRow("TestPlayerB"), "GIVE").scripts.OnClick()
+    assert(topCard() and topCard():find("Thunderfury", 1, true) and not visibleText("Test loot"),
+        "the next item was not selected after the current one was distributed")
     assert(coreCount() == 0 and not rollRow("TestPlayerA") and #EZMasterLootDB.history == 2
         and EZMasterLootDB.history[1].recipient == "TestPlayerB"
         and EZMasterLootDB.history[2].recipient == "TestPlayerA"

@@ -18,7 +18,7 @@ mouseDown = false
 window.resizeGrip.scripts.OnMouseUp()
 cursorX, cursorY = 100, 100
 EZMasterLootDB.rollSeconds = 2
-EML.StartRoll(-1, "MS")
+EML.StartRoll(-1)
 window.plusTab.scripts.OnClick()
 rollButton(statusRow("TestPlayerA"), "+").scripts.OnClick()
 window.lootTab.scripts.OnClick()
@@ -112,12 +112,14 @@ assert(named.EZMasterLootSettings.durationEdit:GetText() == "27", "saved timer w
 assert(named.EZMasterLootSettings.recentLimitEdit:GetText() == "7", "recent loot limit was not restored in settings")
 restored.settingsButton.scripts.OnClick()
 assert(not restored.lootTab.template and restored.lootTab.indicator.shown
-    and not restored.settingsButton.indicator.shown and restored.settingsButton.icon.shown,
+    and restored.settingsButton.icon.shown,
     "early skin loading replaced the custom header")
-assert(not named.EZMasterLootSettings.shellBackground.shown
+assert(named.EZMasterLootSettings.shellBackground.shown
     and named.EZMasterLootSettings.thresholdButtons[5].text.textColor[3] == 0.96,
     "early skin loading replaced the custom settings window")
 assert(restored:GetScale() == EZMasterLootDB.windowScale, "saved scale was not restored")
+assert(EZMasterLootDB.windowHeight > 460 and restored.height == EZMasterLootDB.windowHeight,
+    "saved window height was not restored")
 assert(restored.point[3] == "BOTTOMLEFT", "saved relative anchor was not restored")
 assert(math.abs(restored:GetLeft() * restored:GetScale() - 100) < 0.00001,
     "window position changed after reload")
@@ -148,7 +150,26 @@ assert(statusRow("LivePlayer").text.textColor[1] == 0.2,
 UnitName, UnitClass, IsInRaid, GetNumSubgroupMembers, RAID_CLASS_COLORS = oldName, oldClass, oldRaid, oldGroupCount, oldColors
 local stalePlayer = EZMasterLootDB.plusPlayers.fresh
 local staleAction = rollButton(statusRow("Fresh"), "+").scripts.OnClick
-actionButton("CLEAR ALL").scripts.OnClick()
+local function standingsReset()
+    for _, frame in ipairs(frames) do
+        if frame.kind == "Button" and isVisible(frame) and frame.tooltip == "Reset all +1 counts to 0" then
+            return frame
+        end
+    end
+end
+standingsReset().scripts.OnClick()
+assert(visibleText("Reset all counts to +0?") and stalePlayer.count == 1, "reset did not request confirmation")
+actionButton("CONFIRM").scripts.OnClick()
+assert(EZMasterLootDB.plusPlayers.fresh == stalePlayer and stalePlayer.count == 0 and statusRow("Fresh").plus.label == "+0",
+    "reset did not keep players listed at +0")
+rollButton(statusRow("Fresh"), "+").scripts.OnClick()
+assert(restored.plusHeader.shown and restored.scroll.point[3] == -124 and restored.plusHeader.clear.shown,
+    "the standings header is not pinned above the scrolling list")
+restored.lootTab.scripts.OnClick()
+assert(not restored.plusHeader.shown and restored.scroll.point[3] == -78,
+    "the standings header stayed on another tab")
+restored.plusTab.scripts.OnClick()
+standingsTrash().scripts.OnClick()
 actionButton("CONFIRM").scripts.OnClick()
 assert(next(EZMasterLootDB.plusPlayers) == nil and visibleText("No players recorded yet."),
     "confirmed clear all did not remove the records")
@@ -164,8 +185,6 @@ do
     EZMasterLootDB.activeRollBarPosition = {x = 0 / 0, y = 10}
     EZMasterLootDB.lootRules = false
     EZMasterLootDB.discordLink = 123
-    local oldTexture = C_Texture
-    C_Texture = {GetAtlasInfo = function(name) if name == "UI-ChatIcon-Discord" then return {} end end}
     local oldPrint, errors = print, {}
     print = function(message) errors[#errors + 1] = message end
     local frameCount = #frames
@@ -176,9 +195,6 @@ do
     end
     login.scripts.OnEvent(login, "PLAYER_LOGIN")
     print = oldPrint
-    C_Texture = oldTexture
-    assert(named.EZMasterLootActiveRollBar.discordButton.icon.atlas == "UI-ChatIcon-Discord",
-        "bar did not use the game's Discord icon when available")
     assert(EZMasterLootDB.recentLootLimit == 3 and EZMasterLootDB.showOnLoot == true
         and EZMasterLootDB.showOnMenuRoll == true and EZMasterLootDB.showActiveRollBar == true
         and EZMasterLootDB.lootRules == ""

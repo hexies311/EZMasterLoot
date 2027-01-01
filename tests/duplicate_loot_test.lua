@@ -33,25 +33,25 @@ do
     resetDrops("duplicate-corpse", "duplicate-corpse")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
     window.lootTab.scripts.OnClick()
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "OldRoller rolls 65 (1-100)")
     local staleRestartGive = rollButton(rollRow("OldRoller"), "GIVE").scripts.OnClick
     clock = clock + 2
-    local restartButton = itemButtons(lootRow("Duplicate Sword"))[2]
+    local restartButton = itemButtons(lootRow("Duplicate Sword"))[1]
     restartButton.scripts.OnEnter(restartButton)
     assert(restartButton.alpha == 1 and GameTooltip.label:find("Restart the current roll", 1, true),
         "the active roll's restart action appeared unavailable")
     restartButton.scripts.OnLeave()
-    itemButtons(lootRow("Duplicate Sword"))[2].scripts.OnClick()
-    assert(not rollRow("OldRoller") and visibleText("OFF SPEC") and visibleText("ACTIVE ROLL - 5s"),
-        "restarting through the addon did not clear entries, switch type, and reset the timer")
+    itemButtons(lootRow("Duplicate Sword"))[1].scripts.OnClick()
+    assert(not rollRow("OldRoller") and visibleText("Off spec") and rollSeconds(5),
+        "restarting through the addon did not clear entries and reset the timer")
     staleRestartGive()
     assert(#awards == 0 and #EZMasterLootDB.history == 0, "a stale award survived a roll restart")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "OldRoller rolls 70 (1-100)")
     assert(rollRow("OldRoller") and rollRow("OldRoller").score.label == "70",
         "a player could not roll again after a restart")
-    EML.StartRoll(2, "MS")
-    assert(not rollRow("OldRoller") and visibleText("MAIN SPEC") and visibleText("ACTIVE ROLL - 5s"),
+    EML.StartRoll(2)
+    assert(not rollRow("OldRoller") and visibleText("Main spec") and rollSeconds(5),
         "restarting through a verified matching copy did not restart the shared roll")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "CompletedRoller rolls 90 (1-100)")
     clock = clock + 5
@@ -62,31 +62,31 @@ do
         if frame.kind == "Button" and frame.selection and frame.selection.shown and isVisible(frame)
             and frame.text.label:find("Duplicate Sword", 1, true) then secondItem = frame; break end
     end
-    local completedButton = itemButtons(secondItem)[2]
+    local completedButton = itemButtons(secondItem)[1]
     completedButton.scripts.OnEnter(completedButton)
     assert(completedButton.alpha == 1 and GameTooltip.label:find("Restart the completed roll", 1, true),
         "completed undistributed roll did not offer restart")
     completedButton.scripts.OnLeave()
     completedButton.scripts.OnClick()
-    assert(not rollRow("CompletedRoller") and visibleText("OFF SPEC") and visibleText("ACTIVE ROLL - 5s"),
+    assert(not rollRow("CompletedRoller") and visibleText("Off spec") and rollSeconds(5),
         "completed undistributed roll was not restarted through the addon")
     staleCompletedGive()
     assert(#awards == 0 and #EZMasterLootDB.history == 0, "completed roll's stale award survived restart")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "BoundaryRoller rolls 75 (1-100)")
     clock = clock + 5
-    EML.StartRoll(1, "MS")
-    assert(not rollRow("BoundaryRoller") and visibleText("MAIN SPEC") and visibleText("ACTIVE ROLL - 5s"),
+    EML.StartRoll(1)
+    assert(not rollRow("BoundaryRoller") and visibleText("Main spec") and rollSeconds(5),
         "a completed shared roll did not restart from its other verified copy at the deadline")
     SlashCmdList.EZMASTERLOOT("clear")
     EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
     clock = clock + 5
     eventFrame.scripts.OnUpdate(eventFrame)
     local firstGive = rollButton(rollRow("First"), "GIVE").scripts.OnClick
     firstGive()
-    EML.StartRoll(1, "OS")
+    EML.StartRoll(1)
     candidate = "Second"
     rollRow("Second").deleteButton.scripts.OnClick()
     rollButton(rollRow("Second"), "GIVE").scripts.OnClick()
@@ -134,7 +134,7 @@ do
     resetDrops("native-corpse", "native-corpse")
     EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
     clock = clock + 5
@@ -171,7 +171,7 @@ do
     EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
     LootFrame.selectedSlot = 2
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 2)
@@ -198,7 +198,7 @@ do
         eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", slot)
     end
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
     local rows = {}
@@ -208,7 +208,8 @@ do
     end
     table.sort(rows, function(a, b) return a.point[3] > b.point[3] end)
     rows[2].scripts.OnClick(rows[2], "LeftButton")
-    itemButtons(rows[2])[3].scripts.OnClick()
+    -- The selected copy now leads the list.
+    itemButtons(rows[1])[2].scripts.OnClick()
     assert(#EZMasterLootDB.history == 1 and EZMasterLootDB.history[1].item == link
         and EZMasterLootDB.history[1].method == "Bank" and rollButton(rollRow("First"), "WON")
         and rollButton(rollRow("Second"), "GIVE"),
@@ -227,17 +228,17 @@ do
     EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
     candidate = "First"
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
     rollButton(rollRow("First"), "GIVE").scripts.OnClick()
-    EML.StartRoll(1, "OS")
-    assert(rollRow("First") and rollRow("Second") and visibleText("MAIN SPEC"),
+    EML.StartRoll(1)
+    assert(rollRow("First") and rollRow("Second") and visibleText("Main spec"),
         "restarting a roll discarded an unconfirmed award")
     table.remove(drops, 1)
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
-    EML.StartRoll(1, "OS")
-    assert(not rollRow("First") and not rollRow("Second") and visibleText("OFF SPEC"),
+    EML.StartRoll(1)
+    assert(not rollRow("First") and not rollRow("Second") and visibleText("Off spec"),
         "restarting after the first award did not clear old roll entries")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 99 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 70 (1-100)")
@@ -245,8 +246,8 @@ do
         "restarting allowed a previous winner to receive another copy or changed standings")
     clock = clock + 5
     eventFrame.scripts.OnUpdate(eventFrame)
-    EML.StartRoll(1, "MS")
-    assert(rollRow("Second") and visibleText("OFF SPEC") and visibleText("ROLL COMPLETE")
+    EML.StartRoll(1)
+    assert(rollRow("Second") and visibleText("NEXT:") and visibleText("ROLL COMPLETE")
         and EZMasterLootDB.plusPlayers.first.count == 1,
         "a completed roll restarted after a copy was distributed")
     SlashCmdList.EZMASTERLOOT("clear")
@@ -257,7 +258,7 @@ do
     EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
     LootFrame.selectedSlot = 2
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 2)
     MasterLooterFrame_SelectLootRecipient(1, "First")
@@ -274,9 +275,9 @@ do
     EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
     candidate = "First"
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "OS")
-    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
-    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
+    EML.StartRoll(1)
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-99)")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-99)")
     rollButton(rollRow("First"), "GIVE").scripts.OnClick()
     table.remove(drops, 1)
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
@@ -292,7 +293,7 @@ do
     table.remove(drops, 1)
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
     assert(#EZMasterLootDB.history == 2 and EZMasterLootDB.history[1].method == "OS"
-        and EZMasterLootDB.plusPlayers.first.count == 0 and EZMasterLootDB.plusPlayers.second.count == 0,
+        and not EZMasterLootDB.plusPlayers.first and not EZMasterLootDB.plusPlayers.second,
         "OS duplicate awards changed standings or failed to save history")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
 
@@ -300,30 +301,30 @@ do
     EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
     LootFrame.selectedSlot = 2
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "OS")
-    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
-    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
+    EML.StartRoll(1)
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-99)")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-99)")
     clock = clock + 5
     eventFrame.scripts.OnUpdate(eventFrame)
     eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 2)
     MasterLooterFrame_SelectLootRecipient(1, "Outsider")
     MasterLooterFrame_GiveMasterLoot()
-    EML.StartRoll(1, "MS")
-    assert(rollRow("First") and visibleText("OFF SPEC") and visibleText("ROLL COMPLETE")
+    EML.StartRoll(1)
+    assert(rollRow("First") and visibleText("Off spec") and visibleText("ROLL COMPLETE")
         and #EZMasterLootDB.history == 0, "a completed roll restarted during a pending native assignment")
     table.remove(drops, 2)
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 2)
     assert(EZMasterLootDB.history[1].method == "Assigned" and not EZMasterLootDB.plusPlayers.outsider
         and rollButton(rollRow("First"), "GIVE"),
         "native assignment to a nonparticipant was mislabeled or removed the remaining roll")
-    EML.StartRoll(1, "MS")
-    assert(rollRow("First") and visibleText("OFF SPEC") and visibleText("ROLL COMPLETE"),
+    EML.StartRoll(1)
+    assert(rollRow("First") and visibleText("NEXT:") and visibleText("ROLL COMPLETE"),
         "a completed roll restarted after a native assignment to a nonparticipant")
     LootFrame.selectedSlot, synchronous, immediate = 1, true, true
     eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
     MasterLooterFrame_SelectLootRecipient(1, "First")
     assert(#EZMasterLootDB.history == 2 and EZMasterLootDB.history[1].method == "OS"
-        and EZMasterLootDB.plusPlayers.first.count == 0 and not rollRow("Second"),
+        and not EZMasterLootDB.plusPlayers.first and not rollRow("Second"),
         "native OS assignment changed standings or failed to finish the duplicate roll")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     synchronous, immediate = false, false
@@ -332,8 +333,8 @@ do
     EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
     LootFrame.selectedSlot = 2
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "OS")
-    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
+    EML.StartRoll(1)
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-99)")
     clock = clock + 5
     eventFrame.scripts.OnUpdate(eventFrame)
     eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 2)
@@ -341,8 +342,8 @@ do
     MasterLooterFrame_GiveMasterLoot()
     table.remove(drops, 2)
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 2)
-    EML.StartRoll(1, "MS")
-    assert(rollRow("First") and visibleText("OFF SPEC") and visibleText("ROLL COMPLETE")
+    EML.StartRoll(1)
+    assert(rollRow("First") and visibleText("Off spec") and visibleText("ROLL COMPLETE")
         and EZMasterLootDB.history[1].method == "Assigned",
         "an ambiguous duplicate assignment incorrectly allowed a completed roll to restart")
     SlashCmdList.EZMASTERLOOT("clear")
@@ -352,7 +353,7 @@ do
     EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
     candidate = "First"
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
     drops[1].source = "different-failure-corpse"
@@ -385,7 +386,7 @@ do
     table.insert(drops, 1, {name = "Other Item", link = "|Hitem:5200|h[Other Item]|h", source = "shift-corpse"})
     EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(2, "MS")
+    EML.StartRoll(2)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
     rollButton(rollRow("First"), "GIVE").scripts.OnClick()
     table.remove(drops, 1)
@@ -400,11 +401,11 @@ do
     resetDrops(nil, nil)
     EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 90 (1-100)")
     clock = clock + 5
     eventFrame.scripts.OnUpdate(eventFrame)
-    EML.StartRoll(2, "OS")
+    EML.StartRoll(2)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Second rolls 80 (1-100)")
     candidate = "First"
     rollButton(rollRow("First"), "GIVE").scripts.OnClick()
@@ -416,6 +417,61 @@ do
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
 
     nativeSelectBody, nativeGiveBody = nil, nil
+
+    -- Three identical tier tokens between two other drops. A looted slot may be left empty
+    -- or the later items may shift down, so both layouts must award the next physical copy.
+    local function drop(name, id)
+        return {name = name, source = "boss-corpse", link = "|cffa335ee|Hitem:" .. id .. ":0:0:0|h[" .. name .. "]|h|r"}
+    end
+    GetLootSlotInfo = function(slot)
+        if drops[slot].link then return "test-icon", drops[slot].name, nil, nil, 3 end
+    end
+    local function topCard()
+        for _, frame in ipairs(frames) do
+            if frame.kind == "Button" and frame.selection and isVisible(frame)
+                and frame.selection.shown and frame.point[3] > -40 then return frame.text.label end
+        end
+        return ""
+    end
+    local function roll(slot, ...)
+        EML.StartRoll(slot)
+        for index, name in ipairs({...}) do
+            eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", name .. " rolls " .. (91 - index) .. " (1-100)")
+        end
+        clock = clock + 5
+        eventFrame.scripts.OnUpdate(eventFrame)
+    end
+    for _, shifts in ipairs({true, false}) do
+        EZMasterLootDB.history, EZMasterLootDB.plusPlayers = {}, {}
+        drops = {drop("Other Axe", 5201), drop("Tier Token", 5200), drop("Tier Token", 5200),
+            drop("Tier Token", 5200), drop("Other Ring", 5202)}
+        local tokens = 3
+        local function give(name)
+            candidate = name
+            local before = #awards
+            rollButton(rollRow(name), "GIVE").scripts.OnClick()
+            local slot = awards[#awards].slot
+            assert(#awards == before + 1 and drops[slot] and drops[slot].name == "Tier Token",
+                "GIVE did not distribute a token still on the corpse")
+            if shifts then table.remove(drops, slot) else drops[slot] = {} end
+            tokens = tokens - 1
+            eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", slot)
+        end
+        eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+        roll(3, "First", "Second", "Third")
+        give("First")
+        assert(topCard():find("Tier Token", 1, true) and rollRow("Second"),
+            "the token did not stay on top after the first of three was distributed")
+        give("Second")
+        assert(topCard():find("Tier Token", 1, true) and rollButton(rollRow("Third"), "GIVE"),
+            "the last token did not stay on top for the third highest roller")
+        give("Third")
+        assert(tokens == 0 and topCard():find("Other Axe", 1, true) and #EZMasterLootDB.history == 3
+            and not rollRow("Third"), "the next item was not selected after the last token")
+        SlashCmdList.EZMASTERLOOT("clear")
+        eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    end
+
     GetNumLootItems, GetLootSlotInfo, GetLootSlotLink = original.count, original.info, original.link
     GetLootSourceInfo, C_PartyInfo, UnitIsUnit = original.source, original.party, original.unit
     GiveMasterLoot, GetMasterLootCandidate = original.give, original.candidates

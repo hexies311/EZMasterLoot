@@ -5,8 +5,8 @@ SlashCmdList.EZMASTERLOOT("test")
 window.settingsButton.scripts.OnClick()
 settings = named.EZMasterLootSettings
 assert(settings.shown, "custom settings button did not open settings")
-assert(settings.title.label == "|cffffc66dEZ|rMasterLoot  SETTINGS", "settings title used the old addon name")
-assertActionAppearance(named.EZMasterLootMinimapButton.menu.testButton, settings.saveButton)
+assert(settings.title.label == "|cffffc66dEZ|rMasterLoot  Settings", "settings title used the old addon name")
+assertActionAppearance(named.EZMasterLootMinimapButton.menu.testButton, settings.masterLooterButton)
 settings.closeButton.scripts.OnClick()
 window.settingsButton.scripts.OnClick()
 eventFrame.scripts.OnEvent(eventFrame, "CVAR_UPDATE", "autoLootDefault")
@@ -20,8 +20,13 @@ do
         group = IsInGroup, raid = IsInRaid, leader = UnitIsGroupLeader, exists = UnitExists,
         nameUtil = NameUtil, name = UnitName, fullName = GetUnitName, guid = UnitGUID,
         groupCount = GetNumGroupMembers, subgroupCount = GetNumSubgroupMembers,
-        combat = InCombatLockdown, menu = MenuUtil, print = print}
+        combat = InCombatLockdown, print = print}
     local output, menu, calls = {}, nil, {}
+    local function openMenu()
+        if menu then menu:Hide() end
+        settings.masterLooterButton.scripts.OnClick()
+        menu = settings.looterMenu
+    end
     local inGroup, leader, combat, method, partyID, raidID = true, true, false, 1, nil, nil
     local members = {player = "Leader Name", party1 = "Alice Mage", party2 = "Bob Warrior"}
     local ids = {player = "one", party1 = "two", party2 = "three"}
@@ -39,25 +44,22 @@ do
         GetLootMethod = function() return method, partyID, raidID end,
         SetLootMethod = function(value, name) calls[#calls + 1] = {value, name}; return true end,
     }
-    MenuUtil = {CreateContextMenu = function(_, build)
-        menu = {entries = {}}
-        function menu:SetScrollMode(height) self.scrollHeight = height end
-        function menu:CreateButton(label, callback) self.entries[#self.entries + 1] = {label, callback} end
-        build(nil, menu)
-    end}
-    settings.masterLooterButton.scripts.OnClick()
+    openMenu()
     assert(not menu and output[#output]:find("Disable test mode", 1, true),
         "master looter settings changed the group in test mode")
     SlashCmdList.EZMASTERLOOT("live")
     settings.updateMasterLooter()
     assert(settings.masterLooterButton.text.label == "Master loot off",
         "master looter selector did not show the current loot method")
-    settings.masterLooterButton.scripts.OnClick()
-    assert(menu and menu.scrollHeight == 240 and #menu.entries == 3
-        and menu.entries[1][1] == "Alice Mage" and menu.entries[2][1] == "Bob Warrior",
+    openMenu()
+    assert(menu and menu.shown and menu.shellBorder and #menu.entries == 3 and #menu.rows == 3
+        and menu.entries[1].label == "Alice Mage" and menu.entries[2].label == "Bob Warrior",
         "master looter selector did not list party members")
-    menu.entries[1][2]()
-    assert(#calls == 1 and calls[1][1] == 2 and calls[1][2] == "Alice Mage"
+    settings.masterLooterButton.scripts.OnClick()
+    assert(not menu.shown, "clicking the selector again did not close the menu")
+    openMenu()
+    menu.rows[1].scripts.OnClick(menu.rows[1])
+    assert(not menu.shown and #calls == 1 and calls[1][1] == 2 and calls[1][2] == "Alice Mage"
         and output[#output]:find("Verify the group loot setting", 1, true),
         "selecting a party member did not request master loot using the full name")
     method, partyID = 2, 1
@@ -65,79 +67,83 @@ do
     assert(settings.masterLooterButton.text.label == "Alice Mage",
         "loot method changes did not refresh the displayed master looter")
     members.party1 = "New Player"
-    menu.entries[1][2]()
+    menu.entries[1].select()
     assert(#calls == 1 and output[#output]:find("roster changed", 1, true),
         "a stale roster entry changed the master looter")
     members.party1 = "Alice Mage"
     ids.party1 = "different"
-    menu.entries[1][2]()
+    menu.entries[1].select()
     assert(#calls == 1 and output[#output]:find("roster changed", 1, true),
         "a replaced group member was accepted")
     ids.party1 = "two"
     eventFrame.scripts.OnEvent(eventFrame, "GROUP_ROSTER_UPDATE")
-    menu.entries[1][2]()
+    menu.entries[1].select()
     assert(#calls == 1 and output[#output]:find("roster changed", 1, true),
         "a menu survived a group roster update")
-    settings.masterLooterButton.scripts.OnClick()
     members.party2 = "Alice Mage"
-    settings.masterLooterButton.scripts.OnClick()
-    menu.entries[1][2]()
+    openMenu()
+    menu.entries[1].select()
     assert(#calls == 1 and output[#output]:find("ambiguous", 1, true),
         "an ambiguous roster name was accepted")
     members.party2 = "Bob Warrior"
-    settings.masterLooterButton.scripts.OnClick()
+    openMenu()
     leader = false
-    menu.entries[1][2]()
-    settings.masterLooterButton.scripts.OnClick()
+    menu.entries[1].select()
+    openMenu()
     assert(#calls == 1 and output[#output]:find("Only the group leader", 1, true),
         "non-leaders could change the master looter")
     leader, combat = true, true
-    settings.masterLooterButton.scripts.OnClick()
+    openMenu()
     assert(#calls == 1 and output[#output]:find("outside combat", 1, true),
         "master loot changes were allowed in combat")
     combat, inGroup = false, false
-    settings.masterLooterButton.scripts.OnClick()
+    openMenu()
     assert(#calls == 1 and output[#output]:find("Join a group", 1, true),
         "master loot could be changed without a group")
     inGroup = true
     C_PartyInfo.SetLootMethod = function() return false end
-    menu.entries[1][2]()
+    menu.entries[1].select()
     assert(output[#output]:find("rejected", 1, true), "a rejected loot change was reported as successful")
     C_PartyInfo.SetLootMethod = function() return nil end
-    menu.entries[1][2]()
+    menu.entries[1].select()
     assert(output[#output]:find("did not confirm", 1, true), "an unconfirmed loot change was reported as successful")
     C_PartyInfo.SetLootMethod = function() error("blocked") end
-    menu.entries[1][2]()
+    menu.entries[1].select()
     assert(output[#output]:find("Could not change", 1, true), "loot API errors were not reported")
     C_PartyInfo.SetLootMethod = nil
     SetLootMethod = function(value, name) calls[#calls + 1] = {value, name} end
-    menu.entries[2][2]()
+    menu.entries[2].select()
     assert(calls[2][1] == "master" and calls[2][2] == "Bob Warrior",
         "legacy master loot API did not receive the selected name")
     SetLootMethod = nil
-    menu.entries[1][2]()
+    menu.entries[1].select()
     assert(output[#output]:find("unavailable", 1, true), "missing loot API was not reported")
     IsInRaid = function() return true end
-    GetNumGroupMembers = function() return 2 end
-    members.raid1, members.raid2 = "Leader Name", "Alice Mage"
-    ids.raid1, ids.raid2 = "one", "two"
+    GetNumGroupMembers = function() return 14 end
+    for i = 1, 14 do
+        members["raid" .. i], ids["raid" .. i] = string.format("Raider %02d", i), "raid" .. i
+    end
     method, partyID, raidID = 2, nil, 2
     eventFrame.scripts.OnEvent(eventFrame, "GROUP_ROSTER_UPDATE")
-    assert(settings.masterLooterButton.text.label == "Alice Mage",
+    assert(settings.masterLooterButton.text.label == "Raider 02",
         "raid master looter did not refresh on roster changes")
     partyID, raidID = 0, nil
     eventFrame.scripts.OnEvent(eventFrame, "PARTY_LOOT_METHOD_CHANGED")
     assert(settings.masterLooterButton.text.label == "Leader Name",
         "the player's master looter status was not shown in a raid")
-    settings.masterLooterButton.scripts.OnClick()
-    assert(#menu.entries == 2 and menu.entries[1][1] == "Alice Mage",
-        "master looter selector did not list raid members")
+    openMenu()
+    assert(#menu.entries == 14 and #menu.rows == 10 and menu.thumb.shown,
+        "master looter selector did not limit a long raid list")
+    menu.scripts.OnMouseWheel(menu, -20)
+    assert(menu.rows[1].entry.label == "Raider 05" and menu.rows[10].entry.label == "Raider 14",
+        "the last raid members could not be scrolled into view")
+    menu:Hide()
     SlashCmdList.EZMASTERLOOT("test")
     C_PartyInfo, GetLootMethod, SetLootMethod, Enum = old.party, old.legacy, old.setter, old.enum
     IsInGroup, IsInRaid, UnitIsGroupLeader, UnitExists = old.group, old.raid, old.leader, old.exists
     NameUtil, UnitName, GetUnitName, UnitGUID = old.nameUtil, old.name, old.fullName, old.guid
     GetNumGroupMembers, GetNumSubgroupMembers = old.groupCount, old.subgroupCount
-    InCombatLockdown, MenuUtil, print = old.combat, old.menu, old.print
+    InCombatLockdown, print = old.combat, old.print
     settings.updateMasterLooter()
 end
 do
@@ -148,16 +154,17 @@ do
         error("settings text missing: " .. label)
     end
     local sections = {
-        {label = "LOOT DISTRIBUTION", controls = {settings.bankEdit, settings.deEdit, settings.confirmAwardsButton}},
-        {label = "ROLLS & STANDINGS", controls = {settings.durationEdit, settings.plusEnabledButton}},
-        {label = "WOW LOOT SETTINGS", controls = {settings.masterLooterButton, settings.thresholdButtons[1]}},
-        {label = "DISPLAY & HISTORY", controls = {
-            settings.showOnLootButton, settings.showOnMenuRollButton,
-            settings.keepOpenButton, settings.activeRollBarButton, settings.recentLimitEdit}},
+        {label = "DISTRIBUTION", controls = {settings.bankEdit, settings.deEdit, settings.confirmAwardsButton}},
+        {label = "ROLLS", controls = {settings.durationPlus, settings.plusEnabledButton}},
+        {label = "GROUP LOOT", controls = {settings.masterLooterButton, settings.thresholdButtons[1]}},
+        {label = "DISPLAY", controls = {
+            settings.sizePlus, settings.showOnLootButton, settings.showOnMenuRollButton,
+            settings.keepOpenButton, settings.activeRollBarButton, settings.minibarPlus,
+            settings.recentPlus}},
     }
     for i, section in ipairs(sections) do
         local top = settingsText(section.label).point[3]
-        local bottom = sections[i + 1] and settingsText(sections[i + 1].label).point[3] or -536
+        local bottom = sections[i + 1] and settingsText(sections[i + 1].label).point[3] or -584
         local previousBottom = top - 14
         for _, control in ipairs(section.controls) do
             assert(control.point[3] < previousBottom and control.point[3] - control.height > bottom,
@@ -165,36 +172,33 @@ do
             previousBottom = control.point[3] - control.height
         end
     end
+    -- Rows with a description raise their label to make room for it.
     local rows = {
         {"Bank character", settings.bankEdit},
         {"Disenchanter", settings.deEdit},
-        {"Confirm awards (GIVE, BANK, DE)", settings.confirmAwardsButton},
-        {"Roll timer (seconds)", settings.durationEdit},
-        {"Enable MS>OS+1", settings.plusEnabledButton},
+        {"Confirm awards", settings.confirmAwardsButton, 0},
+        {"Roll timer", settings.durationPlus},
+        {"MS > OS +1", settings.plusEnabledButton, 0},
         {"Master looter", settings.masterLooterButton},
-        {"Automatically open when looting", settings.showOnLootButton},
-        {"Automatically open when rolling", settings.showOnMenuRollButton},
-        {"Automatically Close", settings.keepOpenButton},
+        {"Window size", settings.sizePlus},
+        {"Open when looting", settings.showOnLootButton},
+        {"Open when rolling", settings.showOnMenuRollButton},
+        {"Close after looting", settings.keepOpenButton},
         {"Minibar", settings.activeRollBarButton},
-        {"Recent loot listings", settings.recentLimitEdit},
+        {"Minibar fade after", settings.minibarPlus},
+        {"Recent loot shown", settings.recentPlus},
     }
     for _, row in ipairs(rows) do
         local label, control = settingsText(row[1]), row[2]
-        assert(label.point[3] == control.point[3] - 6
+        assert(label.point[3] == control.point[3] - (row[3] or 6)
             and label.point[2] + label:GetStringWidth() + 8 < control.point[2]
             and control.point[2] + control.width == settings.width - 18,
             row[1] .. " is not aligned or overlaps its control")
     end
-    local groupLabel = settingsText("Loot threshold")
-    assert(groupLabel.point[3] > settings.thresholdButtons[1].point[3],
-        "group loot threshold label is not above its controls")
-    for _, label in ipairs({"Toggles and group loot settings apply immediately.",
-        "Names: focus loss. Numbers: Enter or Save."}) do
-        local help = settingsText(label)
-        assert(help.point[2] + help:GetStringWidth() + 8
-            < settings.width + settings.saveButton.point[2] - settings.saveButton.width,
-            "settings save guidance overlaps the save button")
-    end
+    assert(settingsText("Threshold").point[2] + settingsText("Threshold"):GetStringWidth()
+        < settings.thresholdButtons[1].point[2], "the threshold label overlaps its control")
+    assert(settingsText("Changes save automatically") and not settings.saveButton,
+        "settings still ask the user to save")
 end
 do
     assert(EZMasterLootDB.confirmAwards == true and settings.confirmAwardsButton.text.label == "ON",
@@ -218,10 +222,10 @@ do
         "MS>OS+1 could not be disabled")
     window.plusTab.scripts.OnClick()
     assert(not visibleText("MS>OS+1 DISABLED")
-        and visibleText("Enable MS>OS+1 in Settings to use saved records.") and not statusRow("TestPlayerA"),
+        and visibleText("Enable MS > OS +1 in Settings to use saved records.") and not statusRow("TestPlayerA"),
         "disabled +1 tab exposed player controls")
     window.lootTab.scripts.OnClick()
-    EML.StartRoll(-1, "MS")
+    EML.StartRoll(-1)
     assert(rollRow("TestPlayerA") and not rollRow("TestPlayerA").plus.shown,
         "disabled test roll did not hide +1")
     settings.plusEnabledButton.scripts.OnClick()
@@ -253,8 +257,8 @@ do
     settings.deEdit.scripts.OnEnterPressed(settings.deEdit)
     assert(EZMasterLootDB.bankCharacter == "BankAlt" and EZMasterLootDB.disenchanterCharacter == "DisenchanterAlt",
         "settings character fields did not save on focus loss or Enter")
-    settings.saveButton.scripts.OnClick()
-    assert(not settings.shown, "settings save did not close the window")
+    settings.closeButton.scripts.OnClick()
+    assert(not settings.shown, "settings close button did not close the window")
     window.settingsButton.scripts.OnClick()
     assert(settings.bankEdit:GetText() == "BankAlt" and settings.deEdit:GetText() == "DisenchanterAlt",
         "settings character fields did not restore saved values")
@@ -263,14 +267,26 @@ do
         print = function(message) errors[#errors + 1] = message end
         for _, invalid in ipairs({"", "0", "-1", "1.5", "2147483648"}) do
             settings.durationEdit:SetText(invalid)
-            settings.saveButton.scripts.OnClick()
-            assert(settings.shown and EZMasterLootDB.rollSeconds == 10
+            settings.durationEdit.scripts.OnEditFocusLost(settings.durationEdit)
+            assert(EZMasterLootDB.rollSeconds == 10 and settings.durationEdit:GetText() == "10"
                 and errors[#errors]:find("whole number", 1, true), "invalid timer was accepted or not reported")
         end
         print = previousPrint
         settings.durationEdit:SetText("30")
         settings.durationEdit.scripts.OnEnterPressed(settings.durationEdit)
         assert(EZMasterLootDB.rollSeconds == 30, "timer was not saved on Enter")
+        settings.durationPlus.scripts.OnClick()
+        assert(EZMasterLootDB.rollSeconds == 31 and settings.durationEdit:GetText() == "31",
+            "the plus step did not save a longer timer")
+        EZMasterLootDB.rollSeconds = 1
+        settings.durationEdit:SetText("1")
+        settings.durationMinus.scripts.OnClick()
+        assert(EZMasterLootDB.rollSeconds == 1, "the minus step went below one second")
+        settings.durationEdit:SetText("45")
+        settings.durationEdit.scripts.OnEscapePressed(settings.durationEdit)
+        assert(settings.durationEdit:GetText() == "1", "Escape did not discard the typed timer")
+        settings.durationEdit:SetText("30")
+        settings.durationEdit.scripts.OnEditFocusLost(settings.durationEdit)
     end
     settings.closeButton.scripts.OnClick()
     assert(not settings.shown, "settings close button did not close the window")
@@ -291,7 +307,7 @@ do
     for i, button in ipairs(settings.thresholdButtons) do
         assert(not button.template and button.text.label == names[i] and button.background.color[4] == 1,
             "threshold button is missing its themed label or background")
-        assertActionAppearance(button, settings.saveButton)
+        assertActionAppearance(button, settings.masterLooterButton)
         for channel = 1, 3 do
             assert(button.text.textColor[channel] == colors[i][channel],
                 "threshold button label does not match its item quality")

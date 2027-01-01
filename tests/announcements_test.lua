@@ -15,9 +15,8 @@ do
     assert(window.rulesTab.indicator.shown and not window.lootTab.indicator.shown
         and isVisible(rules) and isVisible(discord) and isVisible(rulesButton) and isVisible(discordButton),
         "loot rules tab did not show both announcement fields")
-    assert(rulesButton.point[4] > rules.point[4] + rules.width
-        and discordButton.point[4] > discord.point[4] + discord.width,
-        "announcement buttons overlap their fields")
+    assert(rulesButton.parent == rules.parent and discordButton.parent == discord.parent,
+        "announcement buttons are not on their field's card")
     rules:SetText("   ")
     rulesButton.scripts.OnClick()
     assert(#messages == 0 and output[#output]:find("Enter loot rules", 1, true),
@@ -59,9 +58,16 @@ do
         "chat send failure was not reported")
     SendChatMessage = function(message, channel) messages[#messages + 1] = {message, channel} end
     rules:SetText("line one\nline two")
-    rulesButton.scripts.OnClick()
+    assert(rules:GetText() == "line one line two" and EZMasterLootDB.lootRules == "line one line two",
+        "pasted line breaks were not flattened in the rules box")
+    EZMasterLootDB.lootRules = "line one\nline two"
+    window.lootTab.scripts.OnClick()
+    window:Hide()
+    named.EZMasterLootActiveRollBar.rulesButton.scripts.OnClick()
     assert(#messages == 2 and output[#output]:find("single line", 1, true),
         "multiline text was sent as a single chat message")
+    window:Show()
+    window.rulesTab.scripts.OnClick()
     SlashCmdList.EZMASTERLOOT("test")
     rules:SetText("MS > OS")
     rulesButton.scripts.OnClick()
@@ -94,6 +100,7 @@ do
     assert(#messages == 4 and output[#output]:find("Join a raid", 1, true),
         "bar announcement sent outside a raid")
     SlashCmdList.EZMASTERLOOT("test")
+    window:Hide()
     bar.discordButton.scripts.OnClick()
     assert(#messages == 4 and output[#output]:find("no raid message sent", 1, true),
         "bar announcement sent a live message in test mode")
