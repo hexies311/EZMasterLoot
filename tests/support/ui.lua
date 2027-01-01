@@ -9,9 +9,10 @@ for _, name in ipairs({
     "SetMovable", "EnableMouse", "RegisterForDrag", "SetFrameStrata",
     "SetFrameLevel", "SetBackdrop", "SetBackdropColor", "SetBackdropBorderColor", "SetAutoFocus",
     "SetAllPoints",
-    "SetJustifyH", "SetFontObject",
+    "SetJustifyH", "SetFontObject", "SetShadowColor",
     "SetNormalFontObject", "SetOwner", "SetNormalTexture", "SetHighlightTexture",
     "SetPushedTexture", "SetDisabledTexture", "SetWordWrap", "SetTextInsets", "EnableMouseWheel",
+    "SetMultiLine", "SetRotation",
 }) do methods[name] = function() end end
 
 local function object(kind, name, parent)
@@ -34,6 +35,9 @@ function methods:HookScript(name, fn)
     end
 end
 function methods:GetName() return self.name end
+function methods:SetFrameStrata(strata) self.strata = strata end
+function methods:SetFrameLevel(level) self.frameLevel = level end
+function methods:Raise() self.raised = (self.raised or 0) + 1 end
 function methods:IsEnabled() return self.enabled ~= false end
 function methods:Enable()
     self.enabled = true
@@ -69,13 +73,32 @@ function methods:CreateAnimationGroup() return object("AnimationGroup", nil, sel
 function methods:CreateAnimation(kind) return object(kind .. "Animation", nil, self) end
 function methods:SetFromAlpha(alpha) self.fromAlpha = alpha end
 function methods:SetToAlpha(alpha) self.toAlpha = alpha end
+function methods:SetOffset(x, y) self.offset = {x, y} end
 function methods:SetDuration(duration) self.duration = duration end
 function methods:SetOrder(order) self.order = order end
+function methods:SetSmoothing(smoothing) self.smoothing = smoothing end
+function methods:SetToFinalAlpha(value) self.toFinalAlpha = value end
 function methods:Play()
     self.playing = true
     self.playCount = (self.playCount or 0) + 1
+    -- Close fades finish at once unless a test holds them to inspect the fading state.
+    if self.ezMasterLootCloseFade and not holdCloseFades then
+        self.playing = false
+        self.scripts.OnFinished(self)
+    end
 end
 function methods:Stop() self.playing = false end
+function methods:Finish()
+    self.playing = false
+    if self.toFinalAlpha then
+        for _, animation in ipairs(frames) do
+            if animation.parent == self and animation.kind == "AlphaAnimation" then
+                self.parent:SetAlpha(animation.toAlpha)
+            end
+        end
+    end
+    if self.scripts.OnFinished then self.scripts.OnFinished(self) end
+end
 function methods:SetText(text)
     self.label = text
     if self.kind == "EditBox" and self.scripts.OnTextChanged then self.scripts.OnTextChanged(self, false) end
@@ -114,14 +137,22 @@ function methods:GetWidth() return self.width end
 function methods:GetHeight() return self.height end
 function methods:SetTexture(texture) self.texture = texture end
 function methods:SetAtlas(atlas) self.atlas = atlas end
+function methods:SetTexCoord(...) self.texCoord = {...} end
 function methods:SetDesaturated(value) self.desaturated = value end
 function methods:SetTextColor(r, g, b, a) self.textColor = {r, g, b, a} end
 function methods:SetClampedToScreen(value) self.clamped = value end
 function methods:IsMouseOver() return self.mouseOver or false end
 function methods:SetAlpha(alpha) self.alpha = alpha end
+function methods:GetAlpha() return self.alpha == nil and 1 or self.alpha end
 function methods:SetScale(scale) self.scale = scale end
 function methods:SetColorTexture(r, g, b, a) self.color = {r, g, b, a} end
-function methods:SetVertexColor(r, g, b, a) self.vertexColor = {r, g, b, a} end
+function methods:SetVertexColor(r, g, b, a)
+    self.vertexColor = {r, g, b, a}
+    -- Sliced art is tinted instead of filled, so expose the tint as its color.
+    if self.sliceMargins then self.color = self.vertexColor end
+end
+function methods:SetTextureSliceMargins(...) self.sliceMargins = {...} end
+function methods:SetTextureSliceMode(mode) self.sliceMode = mode end
 function methods:Show() self.shown = true end
 function methods:Hide()
     self.shown = false
@@ -129,7 +160,7 @@ function methods:Hide()
     if self.search then self.search:ClearFocus() end
 end
 function methods:IsShown() return self.shown end
-function methods:GetFrameLevel() return 1 end
+function methods:GetFrameLevel() return self.frameLevel or 1 end
 function methods:GetScale() return self.scale or 1 end
 function methods:GetEffectiveScale()
     return self.effectiveScale or (self.parent and self.parent:GetEffectiveScale() * self:GetScale()) or self:GetScale()
@@ -158,6 +189,7 @@ function methods:GetChildren()
 end
 
 UIParent = object("Frame", "UIParent")
+UISpecialFrames = {}
 UIParent:SetSize(1920, 1080)
 UIParent.effectiveScale = 0.8
 Minimap = object("Frame", "Minimap", UIParent)
@@ -210,7 +242,16 @@ end
 function MasterLooterFrame_GiveMasterLoot(...)
     if nativeGiveBody then nativeGiveBody(...) end
 end
-function hooksecurefunc(name, callback)
+function hooksecurefunc(name, callback, methodCallback)
+    if type(name) == "table" then
+        local target, method = name, callback
+        local original = target[method]
+        target[method] = function(...)
+            original(...)
+            methodCallback(...)
+        end
+        return
+    end
     local original = _G[name]
     nativeHookCounts[name] = (nativeHookCounts[name] or 0) + 1
     _G[name] = function(...)
@@ -236,6 +277,12 @@ EML = {}
 assert(loadfile("NativeAssignSkin.lua"))("EZMasterLoot", EML)
 loadAddon = assert(loadfile("EZMasterLoot.lua"))
 loadAddon("EZMasterLoot", EML)
+-- Tests use their own unclassed sample rollers, independent of the shipped names.
+defaultTestPlayers = EML.testPlayers
+EML.testPlayers = {
+    {name = "TestPlayerA", value = 96}, {name = "TestPlayerB", value = 84},
+    {name = "TestPlayerC", value = 71}, {name = "TestPlayerD", value = 43},
+}
 
 eventFrame = nil
 for _, frame in ipairs(frames) do
@@ -312,7 +359,9 @@ end
 
 function rollButton(row, label)
     for _, button in ipairs(itemButtons(row)) do
-        if button.text.label == label then return button end
+        if (label == "GIVE" and button == row.giveButton)
+            or (row.iconButtons and row.iconButtons[label] == button)
+            or (button.text and button.text.label == label) then return button end
     end
 end
 
@@ -320,6 +369,40 @@ function statusRow(name)
     for _, frame in ipairs(frames) do
         if frame.kind == "Frame" and isVisible(frame) and frame.countBox
             and frame.text.label == name then return frame end
+    end
+end
+
+-- Finds a raid's card on the open raid list.
+function raidCard(raid)
+    for _, frame in ipairs(frames) do
+        if frame.kind == "Button" and isVisible(frame) and frame.date and frame.raid == raid then return frame end
+    end
+end
+
+-- Opens a record's card on the raid list (nil opens Global), with fresh view state.
+function openRaid(raid)
+    for _, frame in ipairs(frames) do
+        if frame.kind == "Button" and isVisible(frame) and frame.date
+            and frame.disclosure.label == "-" then
+            frame.scripts.OnClick()
+            break
+        end
+    end
+    local card = raidCard(raid)
+    assert(card, "raid record is not listed")
+    card.scripts.OnClick()
+end
+
+function removeStanding(name)
+    rollButton(statusRow(name), "MENU").scripts.OnClick()
+    actionButton("REMOVE").scripts.OnClick()
+end
+
+function standingsTrash()
+    for _, frame in ipairs(frames) do
+        if frame.kind == "Button" and isVisible(frame) and frame.tooltip == "Clear all +1 records" then
+            return frame
+        end
     end
 end
 
@@ -332,7 +415,7 @@ function actionButton(label)
 end
 
 function assertActionAppearance(button, reference)
-    assert(button.border and button.highlight and button.highlight.layer == "HIGHLIGHT"
+    assert(button.border and button.highlight and button.highlight.layer == "ARTWORK"
         and button.background.color[4] == 1, "action button is missing its border or hover state")
     for channel = 1, 4 do
         assert(button.border.color[channel] == reference.border.color[channel]
@@ -368,8 +451,16 @@ end
 function countdownBar()
     for _, frame in ipairs(frames) do
         if frame.kind == "Texture" and frame.layer == "ARTWORK" and isVisible(frame)
-            and frame.height == 5 and frame.point and frame.point[2] == 6 then return frame end
+            and frame.height == 5 and frame.point and frame.point[2] == 0 then return frame end
     end
+end
+
+function rollSeconds(seconds)
+    return visibleText("|cffffc66d" .. seconds .. "s|r")
+end
+
+function cancelRollButton()
+    return actionButton("Cancel roll") or actionButton("Clear roll")
 end
 
 function openTestSettings()

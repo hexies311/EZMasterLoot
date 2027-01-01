@@ -33,7 +33,7 @@ do
     SlashCmdList.EZMASTERLOOT("test")
     SlashCmdList.EZMASTERLOOT("live")
     window.lootTab.scripts.OnClick()
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "First rolls 70 (1-100)")
     local staleGive = rollButton(rollRow("First"), "GIVE").scripts.OnClick
     lootRow("Other Item").scripts.OnClick(lootRow("Other Item"), "LeftButton")
@@ -48,8 +48,11 @@ do
     assert(not window.shown, "the running roll reopened the closed window")
     assert(named.EZMasterLootActiveRollBar.shown and named.EZMasterLootActiveRollBar.row.shown
         and named.EZMasterLootActiveRollBar.row.item.label:find("Roll Sword", 1, true)
-        and named.EZMasterLootActiveRollBar.row.timer.label == "5s"
-        and named.EZMasterLootActiveRollBar.row.leader.label == "Lead: Third (90)",
+        and named.EZMasterLootActiveRollBar.row.icon.texture == "test-icon"
+        and named.EZMasterLootActiveRollBar.row.progress.width == 100
+        and named.EZMasterLootActiveRollBar.row.timer.label == "5"
+        and named.EZMasterLootActiveRollBar.row.spec.label == "MS"
+        and named.EZMasterLootActiveRollBar.row.leader.label == "Third  |cffffffff90|r",
         "active-roll bar did not track live rolls after looting closed")
     SlashCmdList.EZMASTERLOOT("")
     assert(window.shown and rollRow("Third") and not rollButton(rollRow("First"), "GIVE"),
@@ -58,7 +61,7 @@ do
         "unlinked roll entry did not retain its trash control")
     staleGive()
     assert(#awards == 0, "a stale award button awarded loot after closing the corpse")
-    assert(visibleText("ACTIVE ROLL - 5s"), "the roll timer stopped while loot was closed")
+    assert(visibleText("ACTIVE ROLL") and rollSeconds(5), "the roll timer stopped while loot was closed")
 
     drops = {{name = "Roll Sword", link = sword, source = "corpse-B"}}
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
@@ -78,7 +81,9 @@ do
     clock = 10
     eventFrame.scripts.OnUpdate(eventFrame)
     assert(visibleText("ROLL COMPLETE") and rollRow("Third"), "reopened roll did not finish normally")
+    window:Hide()
     assert(not named.EZMasterLootActiveRollBar.row.shown, "finished live roll remained on the active-roll bar")
+    window:Show()
     rollButton(rollRow("Third"), "GIVE").scripts.OnClick()
     assert(#awards == 1 and awards[1].slot == 2 and awards[1].index == 1,
         "reattached roll did not award the verified current slot")
@@ -91,7 +96,7 @@ do
     drops = {{name = "Roll Sword", link = sword, source = restricted}}
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "OS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Manual rolls 55 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
@@ -119,7 +124,7 @@ do
     }
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Duplicate rolls 75 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     drops = {{name = "Roll Sword", link = sword, source = "corpse-C"}}
@@ -134,7 +139,7 @@ do
         {name = "Roll Sword", link = sword, source = "corpse-D"},
     }
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(2, "MS")
+    EML.StartRoll(2)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Compacted rolls 60 (1-100)")
     drops = {{name = "Roll Sword", link = sword, source = "corpse-D"}}
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
@@ -152,15 +157,15 @@ do
     }
     clock, EZMasterLootDB.rollSeconds = 100, 5
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Alpha rolls 80 (1-100)")
-    EML.StartRoll(2, "OS")
+    EML.StartRoll(2)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "StillFirst rolls 70 (1-100)")
     assert(rollRow("Alpha") and rollRow("StillFirst") and not rollRow("Beta"),
         "starting another roll interrupted the current timer")
     clock = 105
     eventFrame.scripts.OnUpdate(eventFrame)
-    EML.StartRoll(2, "OS")
+    EML.StartRoll(2)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "Beta rolls 90 (1-100)")
     assert(rollRow("Alpha") and rollRow("Beta") and visibleText("ROLL COMPLETE") and visibleText("ACTIVE ROLL"),
         "starting the next roll discarded completed results")
@@ -188,7 +193,7 @@ do
         "distributing one item cleared a different roll")
     oldAlphaGive()
     assert(#awards == 4, "a stale button awarded a retained roll twice")
-    actionButton("RESET").scripts.OnClick()
+    cancelRollButton().scripts.OnClick()
     assert(not rollRow("Beta"), "reset did not remove the remaining roll")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
 
@@ -198,17 +203,17 @@ do
     }
     clock = 200
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "ResetFirst rolls 70 (1-100)")
     clock = 205
     eventFrame.scripts.OnUpdate(eventFrame)
-    EML.StartRoll(2, "OS")
+    EML.StartRoll(2)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "KeepSecond rolls 90 (1-100)")
-    actionButton("RESET").scripts.OnClick()
+    actionButton("Clear roll").scripts.OnClick()
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "AfterReset rolls 80 (1-100)")
     assert(not rollRow("ResetFirst") and rollRow("KeepSecond") and rollRow("AfterReset"),
         "resetting a completed roll stopped a different active roll")
-    actionButton("RESET").scripts.OnClick()
+    cancelRollButton().scripts.OnClick()
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
 
     drops = {
@@ -217,11 +222,11 @@ do
     }
     clock = 300
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "DuplicateOne rolls 60 (1-100)")
     clock = 305
     eventFrame.scripts.OnUpdate(eventFrame)
-    EML.StartRoll(2, "OS")
+    EML.StartRoll(2)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "DuplicateTwo rolls 70 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
@@ -252,8 +257,8 @@ do
     itemButtons(matchingRows(true)[1])[1].scripts.OnClick()
     assert(rollButton(rollRow("DuplicateOne"), "GIVE") and rollButton(rollRow("DuplicateTwo"), "GIVE"),
         "duplicate rolls could not be attached to distinct slots")
-    actionButton("RESET").scripts.OnClick()
-    actionButton("RESET").scripts.OnClick()
+    cancelRollButton().scripts.OnClick()
+    cancelRollButton().scripts.OnClick()
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     GetNumLootItems, GetLootSlotInfo, GetLootSlotLink = original.count, original.info, original.link
     GetLootSourceInfo, C_PartyInfo, UnitIsUnit, issecretvalue = original.source, original.party, original.unit, original.secret

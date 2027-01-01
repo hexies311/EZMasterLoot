@@ -31,16 +31,18 @@ do
     end
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
     window.lootTab.scripts.OnClick()
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 75 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
     MasterLooterFrame_SelectLootRecipient(1, "LivePlayer")
     assert(#EZMasterLootDB.history == 0, "selecting a native recipient recorded an unconfirmed award")
     MasterLooterFrame_GiveMasterLoot()
     assert(#EZMasterLootDB.history == 0, "native award was recorded before its loot slot cleared")
+    assert(#EML.activeRollResults == 0,
+        "unconfirmed native award was presented as completed")
     EZMasterLootDB.bankCharacter, EZMasterLootDB.confirmAwards = "LivePlayer", false
     local pendingCount = liveAwards
-    itemButtons(lootRow("Live Item"))[3].scripts.OnClick()
+    itemButtons(lootRow("Live Item"))[2].scripts.OnClick()
     assert(liveAwards == pendingCount and #EZMasterLootDB.history == 0,
         "addon award bypassed a pending native assignment")
     EZMasterLootDB.bankCharacter, EZMasterLootDB.confirmAwards = oldBank, oldConfirm
@@ -50,14 +52,20 @@ do
     local entry = EZMasterLootDB.history[1]
     assert(#EZMasterLootDB.history == 1 and entry.item == liveItemLink and entry.recipient == "LivePlayer"
         and entry.method == "MS" and entry.roll == 75
-        and entry.rollHistory and entry.rollHistory.kind == "MS"
+        and entry.rollHistory and entry.rollHistory.kind == "MS/OS"
         and EZMasterLootDB.plusPlayers.liveplayer.count == 1,
         "native MS assignment lost its item, recipient, roll snapshot, or +1 update")
+    window:Hide()
+    local result = EML.activeRollBar.resultRows[1]
+    assert(result.shown and result.item.label == EML.DisplayItem(liveItemLink) and result.icon.texture == "test-icon"
+        and result.winner.label:find("Awarded to LivePlayer", 1, true),
+        "confirmed native assignment did not show its item and recipient in the Minibar")
+    window:Show()
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
     assert(#EZMasterLootDB.history == 1, "duplicate slot events duplicated native history")
 
     immediate, synchronous, closeOnClear = true, true, true
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 87 (1-100)")
     MasterLooterFrame_SelectLootRecipient(1, "LivePlayer")
@@ -68,7 +76,7 @@ do
 
     immediate, synchronous, closeOnClear = false, false, false
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 50 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
     MasterLooterFrame_SelectLootRecipient(1, "OtherPlayer")
@@ -79,18 +87,22 @@ do
         and EZMasterLootDB.plusPlayers.liveplayer.count == 2,
         "an MS assignment to a nonparticipant changed standings or was mislabeled")
 
-    EML.StartRoll(1, "OS")
-    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 65 (1-100)")
+    EML.StartRoll(1)
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 65 (1-99)")
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "AnotherMS rolls 1 (1-100)")
+    assert(rollRow("AnotherMS").rank.label == "1" and rollRow("LivePlayer").rank.label == "2",
+        "native assignment roll did not prioritize MS over OS")
     eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
     MasterLooterFrame_SelectLootRecipient(1, "LivePlayer")
     MasterLooterFrame_GiveMasterLoot()
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
     assert(#EZMasterLootDB.history == 4 and EZMasterLootDB.history[1].method == "OS"
-        and EZMasterLootDB.plusPlayers.liveplayer.count == 2,
+        and EZMasterLootDB.plusPlayers.liveplayer.count == 2
+        and EZMasterLootDB.history[1].rollHistory.entries[2].kind == "OS",
         "native OS assignment changed +1 standings or lost its roll method")
 
     EZMasterLootDB.plusEnabled = false
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 70 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "OPEN_MASTER_LOOT_LIST", 1)
     MasterLooterFrame_SelectLootRecipient(1, "LivePlayer")

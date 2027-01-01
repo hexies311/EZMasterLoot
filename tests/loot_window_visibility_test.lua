@@ -17,7 +17,7 @@ do
     assert(not window.shown, "window stayed open with the setting disabled")
 
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "ClosedRoller rolls 75 (1-100)")
     clock = clock + EZMasterLootDB.rollSeconds
     eventFrame.scripts.OnUpdate(eventFrame)
@@ -29,7 +29,7 @@ do
         "closing the window discarded a completed roll")
     SlashCmdList.EZMASTERLOOT("clear")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "OS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "IneligibleRoller rolls 55 (1-100)")
     C_PartyInfo.GetLootMethod = function() return "group", 0 end
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_READY")
@@ -47,7 +47,7 @@ do
     assert(EZMasterLootDB.keepOpenAfterLoot, "initialization overwrote the saved keep-open setting")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
     assert(window.shown and lootRow("Live Item"), "eligible loot did not populate the open window")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "KeptRoller rolls 70 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     assert(window.shown and rollRow("KeptRoller") and not rollButton(rollRow("KeptRoller"), "GIVE"),
@@ -100,7 +100,7 @@ do
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_READY")
     assert(not window.shown, "loot automatically opened the window while the setting was disabled")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "HiddenRoller rolls 80 (1-100)")
     nativeSelectBody = function(id)
         MasterLooterFrame.slot, MasterLooterFrame.candidateId = LootFrame.selectedSlot, id
@@ -136,8 +136,8 @@ do
         self.buttons[label:match("^|cff%x%x%x%x%x%x(.-)|r$")] = callback
     end
     menuModifiers.MENU_GROUP_LOOT(owner, root)
-    root.buttons.OS()
-    assert(window.shown and visibleText("OFF SPEC"),
+    root.buttons.ROLL()
+    assert(window.shown and visibleText("Off spec"),
         "explicit native menu action did not open the addon with auto-opening disabled")
     SlashCmdList.EZMASTERLOOT("clear")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")

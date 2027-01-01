@@ -31,64 +31,66 @@ do
     end
     local root = buildMenu(owner)
     assert(root.divider and root.buttons["Assign Loot"] and root.buttons["Request Roll"]
-        and root.buttons.MS and root.buttons.OS and root.buttons.BANK and root.buttons.DE,
+        and root.buttons.ROLL and not root.buttons.MS and not root.buttons.OS
+        and root.buttons.BANK and root.buttons.DE,
         "default master-loot menu did not retain Blizzard entries and add addon actions")
-    assert(root.labels.MS == "|cff80d999MS|r" and root.labels.OS == "|cff87baedOS|r"
+    assert(root.labels.ROLL == "|cff80d999ROLL|r"
         and root.labels.BANK == "|cffffc76eBANK|r" and root.labels.DE == "|cffc9a3e8DE|r",
         "default master-loot addon actions did not use their matching button colors")
-    assert(not buildMenu({}).buttons.MS, "addon actions appeared in an unrelated menu")
+    assert(not buildMenu({}).buttons.ROLL, "addon actions appeared in an unrelated menu")
     C_PartyInfo.GetLootMethod = function() return "group", 0 end
-    assert(not buildMenu(owner).buttons.MS, "addon actions appeared without master-loot authority")
+    assert(not buildMenu(owner).buttons.ROLL, "addon actions appeared without master-loot authority")
     C_PartyInfo.GetLootMethod = function() return "master", 0 end
     settings.showOnLootButton.scripts.OnClick()
     settings.showOnMenuRollButton.scripts.OnClick()
     assert(not EZMasterLootDB.showOnMenuRoll and settings.showOnMenuRollButton.text.label == "OFF",
         "opening on default-menu rolls could not be disabled")
     window:Hide()
-    root.buttons.MS()
+    root.buttons.ROLL()
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "HiddenMenuRoller rolls 75 (1-100)")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_READY")
-    assert(not window.shown, "default-menu MS opened the window while the setting was disabled")
+    assert(not window.shown, "default-menu roll opened the window while the setting was disabled")
     root = buildMenu(owner)
-    root.buttons.OS()
+    root.buttons.ROLL()
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "HiddenMenuRoller rolls 65 (1-100)")
-    assert(not window.shown, "default-menu OS opened the window while the setting was disabled")
+    assert(not window.shown, "restarting a default-menu roll opened the window while disabled")
     clock = clock + EZMasterLootDB.rollSeconds
     eventFrame.scripts.OnUpdate(eventFrame)
     SlashCmdList.EZMASTERLOOT("")
     window.lootTab.scripts.OnClick()
-    assert(window.shown and visibleText("OFF SPEC") and visibleText("ROLL COMPLETE")
+    assert(window.shown and visibleText("Off spec") and visibleText("ROLL COMPLETE")
         and rollRow("HiddenMenuRoller") and rollRow("HiddenMenuRoller").score.label == "65",
         "hidden default-menu roll did not collect, finish, and retain its result")
     root = buildMenu(owner)
-    root.buttons.MS()
-    assert(window.shown and visibleText("MAIN SPEC") and not rollRow("HiddenMenuRoller"),
+    root.buttons.ROLL()
+    assert(window.shown and visibleText("Main spec") and not rollRow("HiddenMenuRoller"),
         "disabled auto-opening hid an already open window or stopped roll restart")
-    actionButton("RESET").scripts.OnClick()
+    cancelRollButton().scripts.OnClick()
     settings.showOnMenuRollButton.scripts.OnClick()
     settings.showOnLootButton.scripts.OnClick()
     window:Hide()
     root = buildMenu(owner)
-    root.buttons.MS()
-    assert(window.shown and visibleText("MS") and actionButton("RESET"),
+    root.buttons.ROLL()
+    assert(window.shown and visibleText("MS") and cancelRollButton(),
         "enabled default-menu roll did not open the window")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "MenuRoller rolls 75 (1-100)")
     root = buildMenu(owner)
-    root.buttons.OS()
-    assert(not rollRow("MenuRoller") and visibleText("OFF SPEC") and visibleText("ACTIVE ROLL"),
-        "default menu did not restart the active roll with the selected type")
+    root.buttons.ROLL()
+    assert(not rollRow("MenuRoller") and visibleText("Off spec") and visibleText("ACTIVE ROLL"),
+        "default menu did not restart the active combined roll")
     eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "MenuRoller rolls 65 (1-100)")
     clock = clock + EZMasterLootDB.rollSeconds
     eventFrame.scripts.OnUpdate(eventFrame)
     root = buildMenu(owner)
-    root.buttons.MS()
-    assert(not rollRow("MenuRoller") and visibleText("MAIN SPEC") and visibleText("ACTIVE ROLL"),
+    root.buttons.ROLL()
+    assert(not rollRow("MenuRoller") and visibleText("Main spec") and visibleText("ACTIVE ROLL"),
         "default menu did not restart a completed, undistributed roll")
-    actionButton("RESET").scripts.OnClick()
+    cancelRollButton().scripts.OnClick()
     root = buildMenu(owner)
-    root.buttons.OS()
-    assert(visibleText("OS") and actionButton("RESET"), "default menu did not start an OS roll")
-    actionButton("RESET").scripts.OnClick()
+    root.buttons.ROLL()
+    assert(visibleText("Main spec") and visibleText("Off spec") and cancelRollButton(),
+        "default menu did not start a combined roll")
+    cancelRollButton().scripts.OnClick()
     settings.showOnMenuRollButton.scripts.OnClick()
     window:Hide()
     root = buildMenu(owner)
@@ -103,6 +105,10 @@ do
     dialog.confirm.scripts.OnClick()
     assert(not window.shown and liveAwards == oldAwards + 1 and EZMasterLootDB.history[1].method == "Bank",
         "default menu BANK did not use the normal award and history flow")
+    local result = EML.activeRollBar.resultRows[1]
+    assert(result.shown and result.item.label:find("Live Item", 1, true) and result.icon.texture == "test-icon"
+        and result.winner.label:find("Award requested: LivePlayer", 1, true) and not window.shown,
+        "untracked BANK request was mislabeled, lacked its item, or opened the main window")
     root.buttons.DE()
     assert(not window.shown and isVisible(dialog) and dialog.parent == UIParent and liveAwards == oldAwards + 1,
         "DE did not request visible confirmation without opening the window")
@@ -110,6 +116,9 @@ do
     assert(not window.shown and liveAwards == oldAwards + 2 and #EZMasterLootDB.history == 2
         and EZMasterLootDB.history[1].method == "Disenchant",
         "default menu DE did not use the normal award and history flow")
+    assert(EML.activeRollBar.resultRows[1].winner.label:find("Award requested: LivePlayer", 1, true)
+        and EML.activeRollBar.resultRows[2] == result and result.shown,
+        "consecutive award requests did not remain as separate Minibar results")
 
     window:Show()
     root.buttons.BANK()
@@ -167,6 +176,32 @@ do
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
     root.buttons.BANK()
     assert(not dialog.shown and liveAwards == awardsAfterDirect, "menu action survived a new loot session")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    liveItemLink = nil
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    liveItemLink = LootFrame.selectedItemLink
+    assert(buildMenu(owner).buttons.ROLL, "a late-loading item link hid the addon actions")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    C_PartyInfo.GetLootMethod = function() return "group", 0 end
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    C_PartyInfo.GetLootMethod = function() return "master", 0 end
+    assert(buildMenu(owner).buttons.ROLL, "late master-loot authority hid the addon actions")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+
+    SlashCmdList.EZMASTERLOOT("test")
+    C_PartyInfo.GetLootMethod = function() return "group", 0 end
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    assert(visibleText("TEST MODE"), "loot without master-loot authority left test mode")
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
+    window:Show()
+    local sample = lootRow("Thunderfury")
+    sample.scripts.OnClick(sample, "LeftButton")
+    itemButtons(lootRow("Thunderfury"))[1].scripts.OnClick()
+    assert(cancelRollButton(), "test roll did not start")
+    C_PartyInfo.GetLootMethod = function() return "master", 0 end
+    eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
+    assert(not visibleText("TEST MODE") and not cancelRollButton() and buildMenu(owner).buttons.ROLL,
+        "real master loot did not leave test mode and restore the menu actions")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")
     C_PartyInfo, LootFrame, liveItemLink, liveAwards, clock = oldParty, oldLootFrame, oldLink, oldAwards, oldClock
     EZMasterLootDB.bankCharacter, EZMasterLootDB.disenchanterCharacter = oldBank, oldDE

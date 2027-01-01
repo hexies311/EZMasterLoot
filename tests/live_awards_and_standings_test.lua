@@ -4,7 +4,7 @@ openTestSettings()
 settings.closeButton.scripts.OnClick()
 EZMasterLootDB.confirmAwards = false
 
-EML.StartRoll(-1, "MS")
+EML.StartRoll(-1)
 rollButton(rollRow("TestPlayerB"), "GIVE").scripts.OnClick()
 window.historyTab.scripts.OnClick()
 historyPlayerRow("TestPlayerB").scripts.OnClick(historyPlayerRow("TestPlayerB"), "LeftButton")
@@ -71,21 +71,13 @@ liveItem.scripts.OnClick(liveItem, "LeftButton")
 assert(not liveItem.selection.shown and messages[#messages]:find("Chat linking is unavailable", 1, true),
     "shift-click with no chat API did not report the problem")
 ChatEdit_InsertLink, print, shiftDown = insertLink, oldPrint, false
-EML.StartRoll(1, "MS")
+EML.StartRoll(1)
 assert(visibleText("Waiting for rolls"), "empty roll state missing")
 eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 80 (1-100)")
 assert(rollRow("LivePlayer"), "live roll was not tracked after leaving test mode")
 local liveRow = rollRow("LivePlayer")
-local resetLabel = visibleText("RESET")
-assert(resetLabel and resetLabel.label == "RESET", "reset button is missing")
-local resetButton = resetLabel.parent
-liveRow.deleteButton.scripts.OnEnter(liveRow.deleteButton)
-local removeColor = liveRow.deleteButton.icon.vertexColor
-for channel = 1, 3 do
-    assert(resetLabel.textColor[channel] == removeColor[channel]
-        and resetButton.background.color[channel] > 0, "reset button is not styled like a destructive action")
-end
-liveRow.deleteButton.scripts.OnLeave(liveRow.deleteButton)
+local resetButton = cancelRollButton()
+assert(resetButton and resetButton.text.label == "Cancel roll", "cancel button is missing")
 resetButton.scripts.OnEnter(resetButton)
 assert(GameTooltip.label == "End this roll and clear its entries", "reset tooltip is missing")
 resetButton.scripts.OnClick()
@@ -94,14 +86,14 @@ assert(not visibleText("ACTIVE ROLL") and not rollRow("LivePlayer")
     "reset did not end the roll and keep the item selected")
 eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 80 (1-100)")
 assert(not rollRow("LivePlayer"), "reset roll continued tracking new entries")
-EML.StartRoll(1, "MS")
+EML.StartRoll(1)
 eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 65 (1-100)")
 liveRow = rollRow("LivePlayer")
 assert(liveRow and liveRow.score.label == "65", "a new first roll was not accepted after reset")
 local staleDirectAward = rollButton(liveRow, "GIVE").scripts.OnClick
 local staleDirectRemove = liveRow.deleteButton.scripts.OnClick
-actionButton("RESET").scripts.OnClick()
-EML.StartRoll(1, "OS")
+cancelRollButton().scripts.OnClick()
+EML.StartRoll(1)
 staleDirectAward()
 assert(#EZMasterLootDB.history == 1 and liveAwards == 0, "stale roll button awarded loot")
 eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "LivePlayer rolls 92 (1-100)")
@@ -126,12 +118,13 @@ local candidateName = "LivePlayer"
 function GetMasterLootCandidate(slot, index)
     if slot == 1 and index == 1 then return candidateName end
 end
-local function roll(name, value)
-    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", name .. " rolls " .. value .. " (1-100)")
+local function roll(name, value, kind)
+    eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM",
+        name .. " rolls " .. value .. (kind == "OS" and " (1-99)" or " (1-100)"))
 end
 local function startAndGive(name, value, kind)
-    EML.StartRoll(1, kind)
-    roll(name, value)
+    EML.StartRoll(1)
+    roll(name, value, kind)
     candidateName = name
     rollButton(rollRow(name), "GIVE").scripts.OnClick()
 end
@@ -153,10 +146,10 @@ eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
 assert(EZMasterLootDB.plusPlayers.liveplayer.count == 2 and EZMasterLootDB.plusPlayers.challenger.count == 1,
     "multiple MS awards did not accumulate separately")
 
-EML.StartRoll(1, "MS")
+EML.StartRoll(1)
 roll("LivePlayer", 100)
 roll("Fresh", 1)
-assert(rollRow("Fresh").text.label:find("^1%.") and rollRow("LivePlayer").text.label:find("^2%."),
+assert(rollRow("Fresh").rank.label == "1" and rollRow("LivePlayer").rank.label == "2",
     "MS rolls did not prioritize the lower +1")
 
 startAndGive("PendingPlayer", 40, "MS")
@@ -218,10 +211,10 @@ do
     EZMasterLootDB.history = {}
     window.plusTab.scripts.OnClick()
     local stalePlusAction = rollButton(statusRow("LivePlayer"), "+").scripts.OnClick
-    local staleClear = actionButton("CLEAR ALL").scripts.OnClick
+    local staleClear = standingsTrash().scripts.OnClick
     settings.plusEnabledButton.scripts.OnClick()
     assert(not EZMasterLootDB.plusEnabled and not visibleText("MS>OS+1 DISABLED")
-        and visibleText("Enable MS>OS+1 in Settings to use saved records.")
+        and visibleText("Enable MS > OS +1 in Settings to use saved records.")
         and not statusRow("LivePlayer"), "disabling +1 did not hide its controls")
     stalePlusAction()
     staleClear()
@@ -237,28 +230,28 @@ do
     IsInRaid = function() return false end
     GetNumSubgroupMembers = function() return 0 end
     RAID_CLASS_COLORS = {MAGE = {r = 0.2, g = 0.7, b = 1}}
-    EML.StartRoll(1, "OS")
-    assert(messages[1]:find("highest roll wins", 1, true),
-        "disabled +1 roll did not announce its ranking rule")
-    roll("DisabledOS", 55)
-    roll("LivePlayer", 56)
+    EML.StartRoll(1)
+    assert(messages[1]:find("MS /roll 100", 1, true) and messages[1]:find("OS /roll 99", 1, true),
+        "combined roll did not announce both roll ranges")
+    roll("DisabledOS", 55, "OS")
+    roll("LivePlayer", 56, "OS")
     assert(not EZMasterLootDB.plusPlayers.disabledos and not rollRow("DisabledOS").plus.shown,
         "disabled OS roll created or displayed a +1 record")
     assert(EZMasterLootDB.plusPlayers.liveplayer.class == nil
         and rollRow("LivePlayer").text.label:find("|cff33b3ffLivePlayer|r", 1, true),
         "disabled +1 changed saved records or lost roster class colors")
-    actionButton("RESET").scripts.OnClick()
+    cancelRollButton().scripts.OnClick()
     UnitName, UnitClass, RAID_CLASS_COLORS = oldName, oldClass, oldColors
     IsInRaid, GetNumSubgroupMembers = oldRaid, oldCount
     EZMasterLootDB.plusPlayers.liveplayer.class = oldSavedClass
 
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     roll("LivePlayer", 100)
     roll("Challenger", 99)
     roll("DisabledNew", 100)
-    assert(rollRow("LivePlayer").text.label:find("^2%.") and rollRow("DisabledNew").text.label:find("^1%.")
+    assert(rollRow("LivePlayer").rank.label == "2" and rollRow("DisabledNew").rank.label == "1"
         and visibleText("TIED LEAD (2)") and not rollRow("LivePlayer").plus.shown
-        and rollRow("LivePlayer").text.width == 175
+        and rollRow("LivePlayer").text.width == 116
         and not EZMasterLootDB.plusPlayers.disablednew,
         "disabled MS roll did not rank and tie solely by roll value")
     settings.plusEnabledButton.scripts.OnClick()
@@ -282,8 +275,8 @@ do
     lootRow("Live Item").scripts.OnClick(lootRow("Live Item"), "LeftButton")
     historyDetails()[1].scripts.OnEnter(historyDetails()[1])
     assert(not preview.plusHeader.shown and not preview.rows[1].plus.shown
-        and preview.rows[1].text.label == "1. DisabledNew" and preview.rows[1].score.label == "100"
-        and preview.rows[2].text.label == "2. LivePlayer" and preview.rows[2].score.label == "100"
+        and preview.rows[1].text.label == "DisabledNew" and preview.rows[1].score.label == "100"
+        and preview.rows[2].text.label == "LivePlayer" and preview.rows[2].score.label == "100"
         and preview.rows[2].background.color[1] > preview.rows[1].background.color[1]
         and preview.rows[1].text.point[2] + preview.rows[1].text.width < preview.rows[1].score.point[2],
         "disabled +1 tooltip did not show the saved ordering and roll values without +1")
@@ -298,7 +291,7 @@ do
     lootRow("Live Item").scripts.OnClick(lootRow("Live Item"), "LeftButton")
     historyDetails()[1].scripts.OnEnter(historyDetails()[1])
     assert(preview.plusHeader.shown and preview.rows[1].plus.shown
-        and preview.rows[1].text.label == "1. Legacy" and preview.rows[1].plus.label == "+2"
+        and preview.rows[1].text.label == "Legacy" and preview.rows[1].plus.label == "+2"
         and preview.rows[1].score.label == "77",
         "legacy roll history tooltip lost its saved +1 values")
     historyDetails()[1].scripts.OnLeave(historyDetails()[1])
@@ -311,16 +304,16 @@ do
     window.lootTab.scripts.OnClick()
 end
 
-EML.StartRoll(1, "OS")
-roll("LivePlayer", 100)
-roll("Challenger", 1)
-roll("Fresh", 100)
-roll("Equal", 1)
-assert(rollRow("Fresh").text.label:find("^1%.") and rollRow("LivePlayer").text.label:find("^2%.")
-    and rollRow("Challenger").text.label:find("^3%.") and rollRow("Equal").text.label:find("^4%."),
+EML.StartRoll(1)
+roll("LivePlayer", 99, "OS")
+roll("Challenger", 1, "OS")
+roll("Fresh", 99, "OS")
+roll("Equal", 1, "OS")
+assert(rollRow("Fresh").rank.label == "1" and rollRow("LivePlayer").rank.label == "2"
+    and rollRow("Challenger").rank.label == "3" and rollRow("Equal").rank.label == "4",
     "OS rolls were not ranked by roll value")
-assert(rollRow("LivePlayer").plus.label == "+2" and rollRow("Challenger").plus.label == "+1"
-    and rollRow("Fresh").plus.label == "+0", "roll rows do not show player +1 counts")
+assert(rollRow("LivePlayer").plus.label == "-" and rollRow("Challenger").plus.label == "-"
+    and rollRow("Fresh").plus.label == "-", "OS roll rows incorrectly show +1 priority")
 assert(rollRow("LivePlayer").background.color[1] == rollRow("Fresh").background.color[1]
     and rollRow("Fresh").background.color[1] > rollRow("Challenger").background.color[1],
     "OS leader highlighting used +1 instead of the roll value")
@@ -329,40 +322,41 @@ assert(statusRow("Challenger") and statusRow("Challenger").plus.label == "+1",
     "saved player status was not displayed")
 local challengerRow = statusRow("Challenger")
 local statusButtons = itemButtons(challengerRow)
-assert(#statusButtons == 3 and statusButtons[1].text.label == "+" and statusButtons[2].text.label == "-"
-    and statusButtons[3].text.label == "RESET", "status controls are missing or out of order")
+assert(#statusButtons == 3 and statusButtons[1] == rollButton(challengerRow, "-")
+    and statusButtons[2] == rollButton(challengerRow, "+")
+    and statusButtons[3] == rollButton(challengerRow, "MENU"), "status controls are missing or out of order")
 assert(challengerRow.plus.point[2] == challengerRow.countBox and challengerRow.countBox.color[4] > 0,
     "status count is not displayed in its own box")
 assert(challengerRow.text.point[2] + challengerRow.text.width <= challengerRow.countBox.point[2]
-    and challengerRow.countBox.point[2] + challengerRow.countBox.width <= statusButtons[1].point[4],
-    "status name, count, and controls overlap")
+    and statusButtons[1].point[4] - statusButtons[1].width >= challengerRow.countBox.point[2]
+    and statusButtons[2].point[4] <= challengerRow.countBox.point[2] + challengerRow.countBox.width
+    and statusButtons[3].point[4] - statusButtons[3].width
+        >= challengerRow.countBox.point[2] + challengerRow.countBox.width
+    and statusButtons[3].point[4] <= challengerRow.width,
+    "status name, stepper, and menu are misplaced")
 for i, button in ipairs(statusButtons) do
+    local file = ({"minus", "plus", "more"})[i]
+    assert(button.icon.texture == "Interface\\AddOns\\EZMasterLoot\\media\\" .. file .. ".tga",
+        "status control is not an icon")
     assert(button:GetEffectiveScale() == window:GetEffectiveScale(), "status controls did not follow window scale")
-    assert(button.height == 22 and challengerRow.countBox.height == 22,
-        "status controls do not use the compact control height")
-    assertActionAppearance(button, settings.saveButton)
-    if i < #statusButtons then
-        assert(button.point[4] + button.width < statusButtons[i + 1].point[4],
-            "status controls overlap")
-    else
-        assert(button.point[4] + button.width <= challengerRow.width, "status controls exceed the row")
+end
+assert(not actionButton("REMOVE"), "player menu was open by default")
+statusButtons[3].scripts.OnClick()
+assert(actionButton("RESET") and actionButton("REMOVE"), "player menu did not open")
+rollButton(statusRow("LivePlayer"), "MENU").scripts.OnClick()
+local removeCount = 0
+for _, frame in ipairs(frames) do
+    if frame.kind == "Button" and isVisible(frame) and frame.text and frame.text.label == "REMOVE" then
+        removeCount = removeCount + 1
     end
 end
-assert(statusButtons[1].text.textColor[2] > statusButtons[1].text.textColor[1]
-    and statusButtons[2].text.textColor[1] > statusButtons[2].text.textColor[2]
-    and statusButtons[3].text.textColor[1] > statusButtons[3].text.textColor[2],
-    "status action colors are incorrect")
-assert(statusButtons[2].point[4] - statusButtons[1].point[4] - statusButtons[1].width
-    == statusButtons[3].point[4] - statusButtons[2].point[4] - statusButtons[2].width,
-    "status controls are not evenly spaced")
-assert(challengerRow.deleteButton and challengerRow.deleteButton.icon.texture:find("media\\trash.tga", 1, true)
-    and statusButtons[3].point[4] + statusButtons[3].width
-        <= challengerRow.width + challengerRow.deleteButton.point[4] - challengerRow.deleteButton.width,
-    "standings trash icon is missing or overlaps the controls")
+assert(removeCount == 1, "more than one player menu was open")
+rollButton(statusRow("LivePlayer"), "MENU").scripts.OnClick()
+assert(not actionButton("REMOVE"), "player menu did not close")
 local statusFrameCount = #frames
 for i = 1, 5 do EML.Refresh() end
 assert(#frames == statusFrameCount, "status refresh allocated additional UI objects")
-statusButtons[1].scripts.OnClick()
+statusButtons[2].scripts.OnClick()
 assert(EZMasterLootDB.plusPlayers.challenger.count == 2 and statusRow("Challenger").plus.label == "+2"
     and EZMasterLootDB.plusPlayers.liveplayer.count == 2, "manual +1 changed the wrong status")
 rollButton(statusRow("Challenger"), "+").scripts.OnClick()
@@ -370,61 +364,62 @@ assert(EZMasterLootDB.plusPlayers.challenger.count == 3, "repeated increment did
 rollButton(statusRow("Challenger"), "-").scripts.OnClick()
 assert(EZMasterLootDB.plusPlayers.challenger.count == 2, "decrement did not subtract one")
 window.lootTab.scripts.OnClick()
-assert(rollRow("Challenger").text.label:find("^3%.") and rollRow("Challenger").plus.label == "+2"
-    and rollRow("LivePlayer").text.label:find("^2%."), "manual +1 changed OS priority")
+assert(rollRow("Challenger").rank.label == "3" and rollRow("Challenger").plus.label == "-"
+    and rollRow("LivePlayer").rank.label == "2", "manual +1 changed OS priority")
 window.plusTab.scripts.OnClick()
-rollButton(statusRow("Challenger"), "RESET").scripts.OnClick()
+rollButton(statusRow("Challenger"), "MENU").scripts.OnClick()
+actionButton("RESET").scripts.OnClick()
 assert(EZMasterLootDB.plusPlayers.challenger.count == 0
     and EZMasterLootDB.plusPlayers.liveplayer.count == 2, "player reset changed the wrong status")
 rollButton(statusRow("Challenger"), "-").scripts.OnClick()
 assert(EZMasterLootDB.plusPlayers.challenger.count == 0 and statusRow("Challenger").plus.label == "+0",
     "decrement dropped below zero")
 window.lootTab.scripts.OnClick()
-assert(rollRow("Challenger").text.label:find("^3%.") and rollRow("Challenger").plus.label == "+0",
-    "reset changed OS priority or did not update its displayed count")
+assert(rollRow("Challenger").rank.label == "3" and rollRow("Challenger").plus.label == "-",
+    "reset changed OS priority or displayed an irrelevant +1 count")
 candidateName = "Challenger"
 rollButton(rollRow("Challenger"), "GIVE").scripts.OnClick()
 eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
 assert(EZMasterLootDB.plusPlayers.challenger.count == 0, "OS award added +1")
 
-EML.StartRoll(1, "MS")
+EML.StartRoll(1)
 roll("Challenger", 100)
 roll("Fresh", 1)
-assert(rollRow("Challenger").text.label:find("^1%."), "MS roll order was incorrect before manual +1")
+assert(rollRow("Challenger").rank.label == "1", "MS roll order was incorrect before manual +1")
 window.plusTab.scripts.OnClick()
 rollButton(statusRow("Challenger"), "+").scripts.OnClick()
 window.lootTab.scripts.OnClick()
-assert(rollRow("Fresh").text.label:find("^1%.") and rollRow("Challenger").text.label:find("^2%."),
+assert(rollRow("Fresh").rank.label == "1" and rollRow("Challenger").rank.label == "2",
     "manual +1 did not update MS roll priority")
 window.plusTab.scripts.OnClick()
 local challengerStanding = EZMasterLootDB.plusPlayers.challenger
-statusRow("Challenger").deleteButton.scripts.OnClick()
+removeStanding("Challenger")
 actionButton("DELETE").scripts.OnClick()
 window.lootTab.scripts.OnClick()
 assert(not EZMasterLootDB.plusPlayers.challenger and rollRow("Challenger").plus.label == "+0"
-    and rollRow("Challenger").text.label:find("^1%."), "deletion did not update active MS roll priority")
+    and rollRow("Challenger").rank.label == "1", "deletion did not update active MS roll priority")
 EZMasterLootDB.plusPlayers.challenger = challengerStanding
 window.plusTab.scripts.OnClick()
 rollButton(statusRow("Challenger"), "-").scripts.OnClick()
 window.lootTab.scripts.OnClick()
-assert(rollRow("Challenger").text.label:find("^1%."), "decrement did not update MS roll priority")
+assert(rollRow("Challenger").rank.label == "1", "decrement did not update MS roll priority")
 
 EZMasterLootDB.bankCharacter = "LivePlayer"
 candidateName = "LivePlayer"
-itemButtons(lootRow("Live Item"))[3].scripts.OnClick()
+itemButtons(lootRow("Live Item"))[2].scripts.OnClick()
 EZMasterLootDB.disenchanterCharacter = "LivePlayer"
-itemButtons(lootRow("Live Item"))[4].scripts.OnClick()
+itemButtons(lootRow("Live Item"))[3].scripts.OnClick()
 eventFrame.scripts.OnEvent(eventFrame, "LOOT_SLOT_CLEARED", 1)
 assert(EZMasterLootDB.plusPlayers.liveplayer.count == 2, "BANK or DE award added +1")
 EZMasterLootDB.bankCharacter, EZMasterLootDB.disenchanterCharacter = "", ""
 window.plusTab.scripts.OnClick()
 rollButton(statusRow("Fresh"), "+").scripts.OnClick()
 assert(statusRow("Fresh").plus.label == "+1", "manual +1 was not shown")
-actionButton("CLEAR ALL").scripts.OnClick()
+standingsTrash().scripts.OnClick()
 assert(actionButton("CONFIRM") and statusRow("LivePlayer") and EZMasterLootDB.plusPlayers.liveplayer.count == 2,
     "clear all did not request confirmation")
 actionButton("CANCEL").scripts.OnClick()
-assert(actionButton("CLEAR ALL") and EZMasterLootDB.plusPlayers.liveplayer.count == 2,
+assert(standingsTrash() and not actionButton("CONFIRM") and EZMasterLootDB.plusPlayers.liveplayer.count == 2,
     "canceling clear all removed player records")
 
 do
@@ -434,38 +429,38 @@ do
     local other = {name = "KeepMe", count = 2}
     players.deleteme, players.keepme = selected, other
     EML.Refresh()
-    statusRow("DeleteMe").deleteButton.scripts.OnClick()
+    removeStanding("DeleteMe")
     assert(actionButton("DELETE") and visibleText("Loot history is kept") and players.deleteme == selected,
         "standings deletion did not request confirmation")
     local staleDelete = actionButton("DELETE").scripts.OnClick
     actionButton("CANCEL").scripts.OnClick()
     staleDelete()
     assert(players.deleteme == selected and players.keepme == other, "canceled deletion removed a player")
-    statusRow("DeleteMe").deleteButton.scripts.OnClick()
-    actionButton("CLEAR ALL").scripts.OnClick()
+    removeStanding("DeleteMe")
+    standingsTrash().scripts.OnClick()
     assert(actionButton("CONFIRM") and not actionButton("DELETE"), "clear-all did not cancel player deletion")
-    statusRow("DeleteMe").deleteButton.scripts.OnClick()
-    assert(actionButton("DELETE") and actionButton("CLEAR ALL") and not actionButton("CONFIRM"),
+    removeStanding("DeleteMe")
+    assert(actionButton("DELETE") and standingsTrash() and not actionButton("CONFIRM"),
         "player deletion did not cancel clear-all confirmation")
     staleDelete = actionButton("DELETE").scripts.OnClick
     rollButton(statusRow("DeleteMe"), "+").scripts.OnClick()
     staleDelete()
     assert(players.deleteme == selected and selected.count == 4, "stale deletion removed a changed record")
-    statusRow("DeleteMe").deleteButton.scripts.OnClick()
+    removeStanding("DeleteMe")
     staleDelete = actionButton("DELETE").scripts.OnClick
     local replacement = {name = "DeleteMe", count = 5}
     players.deleteme = replacement
     staleDelete()
     assert(players.deleteme == replacement, "stale deletion removed a replacement record")
     EML.Refresh()
-    statusRow("DeleteMe").deleteButton.scripts.OnClick()
+    removeStanding("DeleteMe")
     staleDelete = actionButton("DELETE").scripts.OnClick
     window.historyTab.scripts.OnClick()
     staleDelete()
     window.plusTab.scripts.OnClick()
     assert(players.deleteme == replacement and not actionButton("DELETE"),
         "leaving standings did not cancel deletion")
-    statusRow("DeleteMe").deleteButton.scripts.OnClick()
+    removeStanding("DeleteMe")
     staleDelete = actionButton("DELETE").scripts.OnClick
     window:Hide()
     staleDelete()
@@ -473,7 +468,7 @@ do
     EML.Refresh()
     assert(players.deleteme == replacement and not actionButton("DELETE"),
         "hiding the window did not cancel deletion")
-    statusRow("DeleteMe").deleteButton.scripts.OnClick()
+    removeStanding("DeleteMe")
     actionButton("DELETE").scripts.OnClick()
     assert(not players.deleteme and not statusRow("DeleteMe") and players.keepme == other
         and EZMasterLootDB.history == history and #history == historyCount,
@@ -496,10 +491,10 @@ do
     EZMasterLootDB.rollSeconds = 4
     window.lootTab.scripts.OnClick()
     local function start(kind, at)
-        local reset = actionButton("RESET")
+        local reset = cancelRollButton()
         if reset then reset.scripts.OnClick() end
         clock = at
-        EML.StartRoll(1, kind)
+        EML.StartRoll(1)
     end
     local function lastChat() return chat[#chat] end
     EZMasterLootDB.rollSeconds = 20
@@ -513,7 +508,7 @@ do
     EZMasterLootDB.rollSeconds = 4
     local awardsBefore = liveAwards
     start("MS", 100)
-    assert(lastChat().channel == "RAID_WARNING" and visibleText("ACTIVE ROLL - 4s"),
+    assert(lastChat().channel == "RAID_WARNING" and visibleText("ACTIVE ROLL") and rollSeconds(4),
         "short countdown did not start correctly")
     roll("LivePlayer", 100)
     roll("Fresh", 1)
@@ -524,20 +519,20 @@ do
     local giveHandler = rollButton(rollRow("Fresh"), "GIVE").scripts.OnClick
     clock = 100.25
     eventFrame.scripts.OnUpdate(eventFrame)
-    assert(math.abs(countdownBar().width - 353 * 3.75 / 4) < 0.001
-        and visibleText("ACTIVE ROLL - 4s") and #chat == sent
+    assert(math.abs(countdownBar().width - 329 * 3.75 / 4) < 0.001
+        and rollSeconds(4) and #chat == sent
         and rollButton(rollRow("Fresh"), "GIVE").scripts.OnClick == giveHandler,
         "countdown bar did not update smoothly without refreshing or announcing")
     clock = 100.5
     eventFrame.scripts.OnUpdate(eventFrame)
-    assert(#chat == sent and math.abs(countdownBar().width - 353 * 3.5 / 4) < 0.001,
+    assert(#chat == sent and math.abs(countdownBar().width - 329 * 3.5 / 4) < 0.001,
         "countdown repeated within the same second or the bar stopped animating")
     window.historyTab.scripts.OnClick()
     clock = 100.75
     eventFrame.scripts.OnUpdate(eventFrame)
     assert(not countdownBar() and #chat == sent, "hidden roll bar affected another tab")
     window.lootTab.scripts.OnClick()
-    assert(math.abs(countdownBar().width - 353 * 3.25 / 4) < 0.001,
+    assert(math.abs(countdownBar().width - 329 * 3.25 / 4) < 0.001,
         "returning to loot did not restore the current countdown progress")
     for remaining = 3, 1, -1 do
         clock = 104 - remaining
@@ -558,7 +553,7 @@ do
     assert(winnerGlow.animation.playCount == previousPlays + 1, "winner highlight replayed on refresh")
     EZMasterLootDB.plusPlayers.fresh.count = 999
     EML.Refresh()
-    assert(rollRow("Fresh").text.label:find("^1%.") and rollRow("Fresh").plus.label == "+1",
+    assert(rollRow("Fresh").rank.label == "1" and rollRow("Fresh").plus.label == "+1",
         "completed MS priority changed after the winner was announced")
     EZMasterLootDB.plusPlayers.fresh.count = 1
     sent = #chat
@@ -576,7 +571,7 @@ do
     eventFrame.scripts.OnUpdate(eventFrame)
     assert(#chat == sent + 1 and lastChat().channel == "RAID" and lastChat().message == "10s",
         "countdown did not send a concise 10-second mark")
-    assert(countdownBar() and math.abs(countdownBar().width - 353 * 10 / 12) < 0.001,
+    assert(countdownBar() and math.abs(countdownBar().width - 329 * 10 / 12) < 0.001,
         "countdown bar did not reflect the remaining duration")
     clock = 117
     eventFrame.scripts.OnUpdate(eventFrame)
@@ -611,21 +606,21 @@ do
     EZMasterLootDB.rollSeconds = 4
 
     start("OS", 200)
-    roll("LivePlayer", 100)
-    roll("Fresh", 1)
+    roll("LivePlayer", 99, "OS")
+    roll("Fresh", 1, "OS")
     EZMasterLootDB.visualMotion = false
     local mutedGlow = rollRow("LivePlayer").winnerGlow
     local mutedPlays = mutedGlow.animation.playCount or 0
     clock = 204
     eventFrame.scripts.OnUpdate(eventFrame)
     assert(lastChat().channel == "RAID_WARNING"
-        and lastChat().message:find("LivePlayer wins with a roll of 100", 1, true),
+        and lastChat().message:find("LivePlayer wins with a roll of 99", 1, true),
         "OS winner incorrectly used +1 priority")
     assert(mutedGlow.shown and mutedGlow.animation.playCount == mutedPlays + 1,
         "legacy disabled motion preference prevented the winner animation")
     start("OS", 300)
-    roll("LivePlayer", 77)
-    roll("Fresh", 77)
+    roll("LivePlayer", 77, "OS")
+    roll("Fresh", 77, "OS")
     assert(visibleText("TIED LEAD (2)"), "active tie summary is missing")
     local tiedGlow = rollRow("Fresh").winnerGlow
     local tiedPlays = tiedGlow.animation.playCount or 0
@@ -644,7 +639,7 @@ do
         "empty roll did not report that there was no winner")
 
     start("MS", 500)
-    actionButton("RESET").scripts.OnClick()
+    cancelRollButton().scripts.OnClick()
     assert(not countdownBar(), "reset left a visible countdown bar")
     sent = #chat
     clock = 505
@@ -655,7 +650,7 @@ do
     sent = #chat
     clock = 601.5
     eventFrame.scripts.OnUpdate(eventFrame)
-    assert(math.abs(countdownBar().width - 353 * 3.5 / 4) < 0.001,
+    assert(math.abs(countdownBar().width - 329 * 3.5 / 4) < 0.001,
         "restarted roll reused the previous timer's progress")
     clock = 604
     eventFrame.scripts.OnUpdate(eventFrame)
@@ -740,11 +735,11 @@ do
         "blocked result was not reported locally")
     C_ChatInfo = nil
     sent = #chat
-    actionButton("RESET").scripts.OnClick()
+    cancelRollButton().scripts.OnClick()
     SlashCmdList.EZMASTERLOOT("test")
     EZMasterLootDB.rollSeconds = 4
     clock = 1000
-    EML.StartRoll(-1, "MS")
+    EML.StartRoll(-1)
     lootRow("Brutality Blade").scripts.OnClick(lootRow("Brutality Blade"), "LeftButton")
     roll("SwitchPlayer", 90)
     assert(rollRow("SwitchPlayer") and not visibleText("TRACKING INTERRUPTED"),
@@ -754,7 +749,7 @@ do
     assert(#chat == sent and errors[#errors]:find("wins", 1, true)
         and not errors[#errors]:find("Tracking was interrupted", 1, true),
         "test-mode timer sent chat or reported interrupted tracking")
-    actionButton("RESET").scripts.OnClick()
+    cancelRollButton().scripts.OnClick()
     SlashCmdList.EZMASTERLOOT("live")
     IsInRaid, IsInGroup, UnitIsGroupLeader, UnitIsGroupAssistant = oldRaid, oldGroup, oldLeader, oldAssistant
     SendChatMessage, C_ChatInfo, print = oldChat, oldChatInfo, oldPrint

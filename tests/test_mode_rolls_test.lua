@@ -10,73 +10,82 @@ assert(visibleText("Thunderfury"), "sample loot missing")
 assert(not visibleButton("Track") and not visibleButton("Actions"), "obsolete item buttons remain")
 local firstItem = lootRow("Thunderfury")
 local secondItem = lootRow("Brutality Blade")
-assert(firstItem.icon.width == 38 and firstItem.iconBorder.color[1] > firstItem.iconBorder.color[2]
+-- The selected item moves to the top, so rows must be looked up again after a click.
+local function selectItem(name, button)
+    local row = lootRow(name)
+    row.scripts.OnClick(row, button or "LeftButton")
+    firstItem, secondItem = lootRow("Thunderfury"), lootRow("Brutality Blade")
+end
+assert(firstItem.icon.width == 32 and firstItem.iconBorder.color[1] > firstItem.iconBorder.color[2]
     and firstItem.qualityEdge.color[3] > firstItem.qualityEdge.color[2]
     and secondItem.qualityEdge.color[3] > secondItem.qualityEdge.color[2],
-    "item cards do not show larger icons and quality-colored accents")
+    "item cards do not show icons and quality-colored accents")
 assert(firstItem.text.fontObject == "GameFontHighlight", "loot item text is not visually prominent")
 assert(firstItem.iconBorder.layer == "BORDER" and firstItem.icon.layer == "ARTWORK",
     "item quality border is not behind the icon")
-local labels = {"MS", "OS", "BANK", "DE"}
-local items = {firstItem, secondItem, lootRow("Fiery Core")}
+local labels = {"Roll  MS / OS", "Bank", "Disenchant"}
+local names = {"Thunderfury", "Brutality Blade", "Fiery Core"}
 assert(#itemButtons(firstItem) == 0 and #itemButtons(secondItem) == 0
-    and #itemButtons(items[3]) == 0 and firstItem.point[3] - secondItem.point[3] == 52,
+    and #itemButtons(lootRow("Fiery Core")) == 0 and firstItem.point[3] - secondItem.point[3] == 54,
     "unselected loot items showed action buttons or reserved space for them")
-for _, item in ipairs(items) do
-    item.scripts.OnClick(item, "LeftButton")
+for _, name in ipairs(names) do
+    selectItem(name)
+    local item = lootRow(name)
     local buttons = itemButtons(item)
     assert(#buttons == #labels, "selected item is missing action buttons")
-    for _, other in ipairs(items) do
-        if other ~= item then
-            assert(#itemButtons(other) == 0, "an unselected item showed action buttons")
+    for _, other in ipairs(names) do
+        if other ~= name then
+            local row = lootRow(other)
+            assert(#itemButtons(row) == 0 and row.point[3] < item.point[3],
+                "an unselected item showed action buttons or led the selected one")
         end
     end
     local spacing = buttons[2].point[4] - buttons[1].point[4]
     for i, button in ipairs(buttons) do
         assert(button.text.label == labels[i], "incorrect action label")
         assert(button.width == buttons[1].width and button.height == 24
-            and spacing - button.width == 3, "action buttons are not consistently sized and spaced")
-        assert(button.point[4] == (i - 1) * spacing, "action buttons are not evenly spaced")
-        assertActionAppearance(button, settings.saveButton)
+            and spacing - button.width == 2, "action buttons are not consistently sized and spaced")
+        assert(button.point[4] == 2 + (i - 1) * spacing, "action buttons are not evenly spaced")
+        assert(button.border.color[4] == 0, "segment still has a button border")
     end
-    assert(buttons[#buttons].point[4] + buttons[#buttons].width == item.width,
+    assert(buttons[#buttons].point[4] + buttons[#buttons].width == item.width - 2,
         "action row does not fit the item width")
 end
-firstItem.scripts.OnClick(firstItem, "LeftButton")
+selectItem("Thunderfury")
 local firstActions = itemButtons(firstItem)
-assert(firstItem.point[3] - secondItem.point[3] == 82,
+assert(firstItem.point[3] - secondItem.point[3] == 112 and visibleText("NEXT ITEMS"),
     "selected item action row did not reserve the correct space")
-firstActions[3].scripts.OnEnter(firstActions[3])
+firstActions[2].scripts.OnEnter(firstActions[2])
 assert(GameTooltip.label:find("Award", 1, true) and GameTooltip.label:find("Unavailable", 1, true)
-    and firstActions[3].alpha < 1, "unconfigured bank action does not explain why it is unavailable")
-firstActions[3].scripts.OnLeave()
+    and firstActions[2].alpha < 1, "unconfigured bank action does not explain why it is unavailable")
+firstActions[2].scripts.OnLeave()
 assert(#firstItem.clicks == 1 and firstItem.clicks[1] == "LeftButtonUp",
     "loot row still registers right-clicks")
-firstItem.scripts.OnClick(firstItem, "LeftButton")
+selectItem("Thunderfury")
 assert(firstItem.selection.shown and not firstItem.trackingLabel.shown,
     "left click did not select the item without a status label")
-secondItem.scripts.OnClick(secondItem, "LeftButton")
+selectItem("Brutality Blade")
 assert(secondItem.selection.shown and not firstItem.selection.shown
-    and #itemButtons(firstItem) == 0 and #itemButtons(secondItem) == 4
-    and firstItem.point[3] - secondItem.point[3] == 52,
+    and #itemButtons(firstItem) == 0 and #itemButtons(secondItem) == 3
+    and secondItem.point[3] - firstItem.point[3] == 112,
     "selecting another item did not update the highlight")
-firstItem.scripts.OnClick(firstItem, "LeftButton")
-secondItem.scripts.OnClick(secondItem, "LeftButton")
+selectItem("Thunderfury")
+selectItem("Brutality Blade")
 assert(secondItem.selection.shown and not firstItem.selection.shown,
     "item row did not select its own item")
-firstItem.scripts.OnClick(firstItem, "RightButton")
+selectItem("Thunderfury", "RightButton")
 assert(not named.EZMasterLootContextMenu and secondItem.selection.shown and not firstItem.selection.shown,
     "right click opened a menu or changed the selected item")
-firstItem.scripts.OnClick(firstItem, "LeftButton")
+selectItem("Thunderfury")
 itemButtons(firstItem)[1].scripts.OnClick()
 assert(visibleText("ACTIVE ROLL")
-    and firstItem.point[3] - visibleText("ACTIVE ROLL").point[3] == 90,
+    and firstItem.point[3] - visibleText("ACTIVE ROLL").point[3] == 92,
     "active roll panel is missing or overlaps the selected action bar")
-assert(visibleText("LEADER: TestPlayerA (96)") and countdownBar() and countdownBar().width == 353,
-    "roll summary did not show the leader and full countdown")
+assert(rollRow("TestPlayerA").crown.shown and countdownBar() and countdownBar().width == 329,
+    "roll panel did not mark the leader and show a full countdown")
 assert(firstItem.selection.shown and not firstItem.trackingLabel.shown,
     "starting a roll did not select the item without a status label")
-assert(#itemButtons(firstItem) == 4 and #itemButtons(secondItem) == 0,
+assert(#itemButtons(firstItem) == 3 and #itemButtons(secondItem) == 0,
     "tracking state showed action buttons for an unselected item")
 assert(rollRow("TestPlayerA"), "ranked roll missing")
 assert(rollRow("TestPlayerA").background.color[1] > rollRow("TestPlayerB").background.color[1],
@@ -92,12 +101,12 @@ do
     GetNumSubgroupMembers = function() return 1 end
     RAID_CLASS_COLORS = {MAGE = {r = 0.2, g = 0.7, b = 1}, PRIEST = {r = 1, g = 1, b = 1}}
     EML.Refresh()
-    assert(rollRow("TestPlayerA").text.label == "1. |cff33b3ffTestPlayerA|r"
-        and rollRow("TestPlayerB").text.label == "2. |cffffffffTestPlayerB|r"
+    assert(rollRow("TestPlayerA").text.label == "|cff33b3ffTestPlayerA|r"
+        and rollRow("TestPlayerB").text.label == "|cffffffffTestPlayerB|r"
+        and rollRow("TestPlayerA").stripe.color[3] == 1
         and rollRow("TestPlayerA").text.textColor[1] == 1
         and rollRow("TestPlayerA").text.textColor[2] == 0.82,
         "roll entries did not color only the player name")
-    assert(visibleText("LEADER: |cff33b3ffTestPlayerA|r (96)"), "roll summary did not color the leader's name")
     window.plusTab.scripts.OnClick()
     assert(statusRow("TestPlayerA").text.textColor[1] == 0.2,
         "+1 status did not use the roster class color")
@@ -114,18 +123,18 @@ do
     EZMasterLootDB.confirmAwards = false
     UnitName = function() return "TestPlayerA" end
     EML.Refresh()
-    assert(rollRow("TestPlayerA").text.label == "1. TestPlayerA",
+    assert(rollRow("TestPlayerA").text.label == "TestPlayerA",
         "ambiguous roster names received a class color")
     UnitName = function() return nil end
     GetNumSubgroupMembers = function() return 0 end
     EML.Refresh()
-    assert(rollRow("TestPlayerA").text.label == "1. |cff33b3ffTestPlayerA|r",
+    assert(rollRow("TestPlayerA").text.label == "|cff33b3ffTestPlayerA|r",
         "known class was not retained when the player left the roster")
     settings.bankEdit:SetText("")
     settings.deEdit:SetText("")
     UnitName, UnitClass, IsInRaid, GetNumSubgroupMembers, RAID_CLASS_COLORS = oldName, oldClass, oldRaid, oldCount, oldColors
     EML.Refresh()
-    assert(rollRow("TestPlayerA").text.label == "1. TestPlayerA",
+    assert(rollRow("TestPlayerA").text.label == "TestPlayerA",
         "missing roster classes did not restore the default color")
 end
 
@@ -152,14 +161,14 @@ do
     EML.Refresh()
 end
 
-secondItem.scripts.OnClick(secondItem, "LeftButton")
+selectItem("Brutality Blade")
 eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "TestPlayerZ rolls 70 (1-100)")
 assert(rollRow("TestPlayerZ") and rollRow("TestPlayerA")
-    and firstItem.point[3] - visibleText("ACTIVE ROLL").point[3] == 60
-    and #itemButtons(firstItem) == 0 and #itemButtons(secondItem) == 4,
+    and firstItem.point[3] - visibleText("ACTIVE ROLL").point[3] == 62
+    and #itemButtons(firstItem) == 0 and #itemButtons(secondItem) == 3,
     "switching selection interrupted the active roll or showed the wrong buttons")
 rollRow("TestPlayerZ").deleteButton.scripts.OnClick()
-firstItem.scripts.OnClick(firstItem, "LeftButton")
+selectItem("Thunderfury")
 eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "TestPlayerE rolls 101 (1-100)")
 assert(not rollRow("TestPlayerE"), "out-of-range roll was recorded")
 eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "TestPlayerE rolls 96 (1-100)")
@@ -220,15 +229,18 @@ for _, frame in ipairs(frames) do
 end
 local selectedRoll = rollRow("TestPlayerB")
 local awardButton = rollButton(selectedRoll, "GIVE")
-assert(awardButton.height == 22, "GIVE does not use the compact control height")
-assertActionAppearance(awardButton, settings.saveButton)
+assert(awardButton.icon.texture == "Interface\\AddOns\\EZMasterLoot\\media\\give.tga"
+    and not awardButton.text, "GIVE is not the hand icon")
 awardButton.scripts.OnEnter(awardButton)
 assert(GameTooltip.label == "Award item to TestPlayerB", "award tooltip missing")
+assert(awardButton.icon.vertexColor[3] == 1, "give icon did not highlight on hover")
+awardButton.scripts.OnLeave(awardButton)
+assert(awardButton.icon.vertexColor[3] == 0.43, "give icon did not return to gold")
 awardButton.scripts.OnClick()
 assert(#EZMasterLootDB.history == 1 and EZMasterLootDB.history[1].recipient == "TestPlayerB"
     and EZMasterLootDB.history[1].roll == 84, "direct GIVE awarded the wrong player or roll")
 local awardedRollHistory = EZMasterLootDB.history[1].rollHistory
-assert(awardedRollHistory and awardedRollHistory.kind == "MS" and not awardedRollHistory.finished
+assert(awardedRollHistory and awardedRollHistory.kind == "MS/OS" and not awardedRollHistory.finished
     and not awardedRollHistory.trackingInterrupted and #awardedRollHistory.entries == 5
     and awardedRollHistory.entries[1].name == "testplayerc" and awardedRollHistory.entries[1].value == 99
     and awardedRollHistory.entries[5].name == "TestPlayerB" and awardedRollHistory.entries[5].plus == 0,

@@ -27,7 +27,7 @@ do
     minimap.scripts.OnClick(minimap, "RightButton")
     menu.testButton.scripts.OnClick()
     assert(not menu.shown and visibleText("Thunderfury"), "test mode did not load from the menu")
-    EML.StartRoll(-1, "MS")
+    EML.StartRoll(-1)
     assert(visibleText("ACTIVE ROLL"), "test roll did not start")
     minimap.scripts.OnClick(minimap, "RightButton")
     assert(menu.testButton.text.label == "TEST MODE  ON" and menu.liveButton.text.label == "LIVE MODE  OFF",
@@ -39,7 +39,7 @@ do
     menu.liveButton.scripts.OnClick()
     assert(not menu.shown and visibleText("Thunderfury") and visibleText("ACTIVE ROLL"),
         "changing modes discarded an unresolved roll")
-    actionButton("RESET").scripts.OnClick()
+    cancelRollButton().scripts.OnClick()
     minimap.scripts.OnClick(minimap, "RightButton")
     menu.liveButton.scripts.OnClick()
     assert(not menu.shown and not visibleText("Thunderfury") and not visibleText("ACTIVE ROLL"),

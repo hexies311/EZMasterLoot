@@ -22,7 +22,7 @@ do
     SlashCmdList.EZMASTERLOOT("live")
     assert(lootRow("Live Item"), "switching to live mode failed with a restricted target")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_READY")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     assert(visibleText("ACTIVE ROLL"), "loot session did not allow a live roll")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
     assert(window.shown and lootRow("Live Item") and visibleText("ACTIVE ROLL"),
@@ -35,7 +35,7 @@ do
 
     UnitExists = function() return false end
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_OPENED")
-    EML.StartRoll(1, "MS")
+    EML.StartRoll(1)
     assert(window.shown and lootRow("Live Item") and visibleText("ACTIVE ROLL"),
         "loot without a selected target did not support rolling")
     eventFrame.scripts.OnEvent(eventFrame, "LOOT_CLOSED")

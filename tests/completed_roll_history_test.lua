@@ -15,7 +15,7 @@ do
     SlashCmdList.EZMASTERLOOT("test")
     window.lootTab.scripts.OnClick()
     clock = 2000
-    EML.StartRoll(-1, "MS")
+    EML.StartRoll(-1)
     window.plusTab.scripts.OnClick()
     rollButton(statusRow("TestPlayerA"), "+").scripts.OnClick()
     window.lootTab.scripts.OnClick()
@@ -27,19 +27,19 @@ do
     rollButton(rollRow("TestPlayerA"), "GIVE").scripts.OnClick()
     finishedAward = EZMasterLootDB.history[1]
     local snapshot = finishedAward and finishedAward.rollHistory
-    assert(snapshot and snapshot.finished and snapshot.kind == "MS" and not snapshot.trackingInterrupted
+    assert(snapshot and snapshot.finished and snapshot.kind == "MS/OS" and not snapshot.trackingInterrupted
         and #snapshot.entries == 4 and snapshot.entries[1].name == "TestPlayerB"
         and snapshot.entries[4].name == "TestPlayerA" and snapshot.entries[4].plus == 1,
         "completed roll did not preserve the frozen order and +1 values")
     local livePlayers = EZMasterLootDB.plusPlayers
     local livePlayer = livePlayers.testplayera
     window.plusTab.scripts.OnClick()
-    statusRow("TestPlayerA").deleteButton.scripts.OnClick()
+    removeStanding("TestPlayerA")
     actionButton("DELETE").scripts.OnClick()
     assert(not statusRow("TestPlayerA") and EZMasterLootDB.plusPlayers == livePlayers
         and livePlayers.testplayera == livePlayer and EZMasterLootDB.history[1] == finishedAward,
         "test-mode deletion changed live standings or history")
-    statusRow("TestPlayerB").deleteButton.scripts.OnClick()
+    removeStanding("TestPlayerB")
     local staleTestDelete = actionButton("DELETE").scripts.OnClick
     EZMasterLootDB.history, EZMasterLootDB.rollSeconds = oldHistory, oldSeconds
     SlashCmdList.EZMASTERLOOT("live")

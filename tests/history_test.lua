@@ -6,7 +6,7 @@ EZMasterLootDB.confirmAwards = false
 
 local firstItem = lootRow("Thunderfury")
 local secondItem = lootRow("Brutality Blade")
-EML.StartRoll(-1, "MS")
+EML.StartRoll(-1)
 rollRow("TestPlayerC").deleteButton.scripts.OnClick()
 rollRow("TestPlayerD").deleteButton.scripts.OnClick()
 eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "TestPlayerD rolls 99 (1-100)")
@@ -21,38 +21,45 @@ window.lootTab.scripts.OnClick()
 
 local originalHistory = EZMasterLootDB.history
 EZMasterLootDB.history = {}
+assert(not lootRow("Thunderfury"), "an awarded sample item stayed in the test loot")
+secondItem = lootRow("Brutality Blade")
 secondItem.scripts.OnClick(secondItem, "LeftButton")
-itemButtons(secondItem)[2].scripts.OnClick()
+-- Selecting an item moves it to the top row.
+secondItem = lootRow("Brutality Blade")
+itemButtons(secondItem)[1].scripts.OnClick()
 assert(secondItem.selection.shown and not secondItem.trackingLabel.shown
-    and visibleText("OFF SPEC"), "OS button did not start a roll for its item")
+    and visibleText("Main spec") and visibleText("Off spec"), "ROLL did not start a combined roll for its item")
 eventFrame.scripts.OnEvent(eventFrame, "CHAT_MSG_SYSTEM", "TestPlayerE rolls 55 (1-100)")
 assert(rollRow("TestPlayerE") and rollRow("TestPlayerE").score.label == "55",
     "character's first roll was not accepted for a different item")
-itemButtons(secondItem)[3].scripts.OnClick()
+itemButtons(secondItem)[2].scripts.OnClick()
 assert(#EZMasterLootDB.history == 0, "BANK awarded without a configured character")
 EZMasterLootDB.bankCharacter = "TestBank"
-itemButtons(secondItem)[3].scripts.OnClick()
+itemButtons(secondItem)[2].scripts.OnClick()
 assert(#EZMasterLootDB.history == 1 and EZMasterLootDB.history[1].recipient == "TestBank"
     and EZMasterLootDB.history[1].method == "Bank"
     and EZMasterLootDB.history[1].item:find("Brutality Blade", 1, true), "BANK action used the wrong item")
-assert(EZMasterLootDB.history[1].rollHistory and EZMasterLootDB.history[1].rollHistory.kind == "OS"
+assert(EZMasterLootDB.history[1].rollHistory and EZMasterLootDB.history[1].rollHistory.kind == "MS/OS"
     and #EZMasterLootDB.history[1].rollHistory.entries == 5,
     "BANK did not preserve the same item's active roll list")
 EZMasterLootDB.disenchanterCharacter = "TestDisenchanter"
+firstItem = lootRow("Fiery Core")
 firstItem.scripts.OnClick(firstItem, "LeftButton")
-itemButtons(firstItem)[4].scripts.OnClick()
+firstItem = lootRow("Fiery Core")
+itemButtons(firstItem)[3].scripts.OnClick()
 assert(#EZMasterLootDB.history == 2 and EZMasterLootDB.history[1].recipient == "TestDisenchanter"
     and EZMasterLootDB.history[1].method == "Disenchant"
-    and EZMasterLootDB.history[1].item:find("Thunderfury", 1, true), "DE action used the wrong item")
+    and EZMasterLootDB.history[1].item:find("Fiery Core", 1, true), "DE action used the wrong item")
 assert(not EZMasterLootDB.history[1].rollHistory, "DE saved a different item's roll list")
 EZMasterLootDB.bankCharacter, EZMasterLootDB.disenchanterCharacter = "", ""
 EZMasterLootDB.history = originalHistory
 EML.Refresh()
 named.EZMasterLootFrame.historyTab.scripts.OnClick()
-assertActionAppearance(actionButton("CLEAR"), settings.saveButton)
+assert(raidCard(nil).deleteButton.shown and not actionButton("CLEAR"),
+    "Global did not offer its trash icon in place of CLEAR")
 assert(window.historyTab.indicator.shown and not window.lootTab.indicator.shown
     and not window.plusTab.indicator.shown
-    and window.historyTab.background.color[1] > window.lootTab.background.color[1],
+    and window.historyTab.text.textColor[1] == 1 and window.lootTab.text.textColor[1] < 1,
     "history tab did not show the selected state")
 assert(historyPlayerRow("TestPlayerB") and not lootRow("Thunderfury"), "history player did not start collapsed")
 historyPlayerRow("TestPlayerB").scripts.OnClick(historyPlayerRow("TestPlayerB"), "LeftButton")
@@ -62,16 +69,16 @@ assert(visibleText("TestPlayerB") and visibleText("84"), "history item did not r
 local sampleAward = historyDetails()[1]
 assert(not sampleAward.disclosure and not sampleAward.scripts.OnClick and sampleAward.deleteButton
     and sampleAward.player.point[2] == 8
-    and sampleAward.player.point[2] + sampleAward.player.width < sampleAward.methodBadge.point[2]
-    and visibleText("hover awards to see rolls"),
+    and sampleAward.player.point[2] + sampleAward.player.width < sampleAward.method.point[2],
     "award row does not support icon deletion or hover details")
 sampleAward.scripts.OnEnter(sampleAward)
 local preview = window.historyRollTooltip
 assert(preview.shown and not GameTooltip.shown and preview.owner == sampleAward
     and preview.interrupted.shown and preview.active.shown
-    and preview.rows[1].text.label:find("1. testplayerc", 1, true)
+    and preview.rows[1].rank.label == "1" and preview.rows[1].spec.label == "MS"
+    and preview.rows[1].text.label:find("testplayerc", 1, true)
     and preview.rows[1].plus.label == "+0" and preview.rows[1].score.label == "99"
-    and preview.rows[5].text.label:find("5. TestPlayerB", 1, true)
+    and preview.rows[5].rank.label == "5" and preview.rows[5].text.label:find("TestPlayerB", 1, true)
     and not preview.rows[5].awardedLabel
     and preview.rows[5].background.color[1] > preview.rows[1].background.color[1]
     and preview.rows[5].plus.label == "+0" and preview.rows[5].score.label == "84",
@@ -85,8 +92,8 @@ assert(not preview.shown and GameTooltip.label == "Delete this award only",
 sampleAward.deleteButton.scripts.OnLeave(sampleAward.deleteButton)
 assert(preview.width == preview.content.width + 12 and preview.scroll.width == preview.content.width
     and preview.rows[1].width == preview.content.width and preview.content.width < 298
-    and preview.rows[1].text.point[2] == 10
-    and preview.content.width >= 232
+    and preview.rows[1].text.point[2] == 28
+    and preview.content.width >= 260
     and preview.content.width >= preview.interrupted:GetStringWidth()
     and preview.playerHeader.point[2] - preview.scroll.point[2] == preview.rows[1].text.point[2]
     and preview.plusHeader.point[2] - preview.scroll.point[2] == preview.rows[1].plus.point[2]
@@ -115,29 +122,29 @@ EZMasterLootDB.history = {
     {item = otherLink, recipient = "Alice-Realm", method = "MS", roll = 22, time = "fifth"},
 }
 EML.Refresh()
+local historyName = "|cffa335ee|Hitem:19019:0:0:0|hHistory Sword|h|r"
+local historyNameVariant = "|cffa335ee|Hitem:19019:1:0:0|hHistory Sword|h|r"
 local recent = recentHistoryRows()
-assert(#recent == 3 and recent[1].item.label == historyLink and recent[1].player.label == "Alice"
+assert(#recent == 3 and recent[1].item.label == historyName and recent[1].player.label == "Alice"
     and recent[1].method.label == "MS"
-    and recent[2].item.label == historyLinkVariant and recent[2].method.label == "OS"
-    and recent[2].player.label == "Bob" and recent[3].item.label == otherLink
+    and recent[2].item.label == historyNameVariant and recent[2].method.label == "OS"
+    and recent[2].player.label == "Bob" and recent[3].item.label == "|cff0070dd|Hitem:18832:0:0:0|hHistory Blade|h|r"
     and recent[3].method.label == "Bank",
     "recent loot did not show the latest three awards in order, including repeated items")
-assert(recent[1].methodBadge.color[2] > recent[1].methodBadge.color[1]
-    and recent[2].methodBadge.color[3] > recent[2].methodBadge.color[2]
-    and recent[3].methodBadge.color[1] > recent[3].methodBadge.color[3],
-    "recent method badges are not distinct")
-assert(recent[1].height == recent[1].icon.height + 2 and recent[1].icon.width == 20
-    and recent[1].item.point[2] == recent[1].icon and recent[1].item.point[3] == "RIGHT"
-    and recent[1].item.point[5] == 0 and recent[1].point[3] - recent[2].point[3] == 26
+assert(recent[1].method.textColor[2] > recent[1].method.textColor[1]
+    and recent[2].method.textColor[3] > recent[2].method.textColor[2]
+    and recent[3].method.textColor[1] > recent[3].method.textColor[3],
+    "recent method colors are not distinct")
+assert(recent[1].height == recent[1].icon.height + 8 and recent[1].icon.width == 26
+    and recent[1].item.point[2] == recent[1].icon and recent[1].player.point[2] == recent[1].icon
+    and recent[1].point[3] - recent[2].point[3] == 38
     and recent[1].icon.point[2] + recent[1].icon.width + recent[1].item.point[4] + recent[1].item.width
-        < recent[1].player.point[2]
-    and recent[1].player.point[2] + recent[1].player.width
-        < recent[1].width + recent[1].methodBadge.point[2] - recent[1].methodBadge.width,
+        < recent[1].width - 80,
     "recent cards are not compact or their contents overlap")
 assert(recent[1].iconBorder.layer == "BORDER" and recent[1].icon.layer == "ARTWORK",
     "recent item border is not behind its icon")
 assert(recent[1].item.fontObject == "GameFontHighlightSmall"
-    and visibleText("RECENT LOOT").label:find("|cffb7a78c", 1, true),
+    and visibleText("RECENT").label:find("|cff8c94a6", 1, true),
     "history item text and section heading lack visual hierarchy")
 do
     local oldItemAPI = C_Item
@@ -147,12 +154,18 @@ do
         and recentHistoryRows()[3].icon.texture == "Interface\\Icons\\INV_Misc_QuestionMark",
         "recent loot did not display available icons or the missing-icon fallback")
     C_Item = oldItemAPI
+    local oldItem = EZMasterLootDB.history[1].item
+    EZMasterLootDB.history[1].item = "|cffa335ee[Brutality Blade]|r"
+    EML.Refresh()
+    assert(recentHistoryRows()[1].icon.texture == "Interface\\Icons\\INV_Sword_25",
+        "a test-mode award did not show its sample icon")
+    EZMasterLootDB.history[1].item = oldItem
     EML.Refresh()
 end
 assert(recent[1].parent == window.recentLootScroll.content
-    and visibleText("RECENT LOOT").point[3] > window.recentLootScroll.point[3]
-    and window.recentLootScroll.point[3] - window.recentLootScroll.height > visibleText("LOOT BY PLAYER").point[3]
-    and visibleText("LOOT BY PLAYER").point[3] > historyPlayerRow("Alice").point[3]
+    and visibleText("RECENT").point[3] > window.recentLootScroll.point[3]
+    and window.recentLootScroll.point[3] - window.recentLootScroll.height > visibleText("BY PLAYER").point[3]
+    and visibleText("BY PLAYER").point[3] > historyPlayerRow("Alice").point[3]
     and not visibleText("UNFILTERED") and not visibleText("LAST 3 AWARDS"),
     "recent loot and players are not clearly separated or the caption is still visible")
 do
@@ -168,32 +181,32 @@ do
             "invalid recent loot limit was accepted or not reported")
     end
     input:SetText("201")
-    settings.saveButton.scripts.OnClick()
-    assert(settings.shown and EZMasterLootDB.recentLootLimit == 3,
-        "invalid recent loot limit closed settings or changed the saved value")
+    input.scripts.OnEditFocusLost(input)
+    assert(EZMasterLootDB.recentLootLimit == 3 and input:GetText() == "3",
+        "invalid recent loot limit changed the saved value or stayed in the field")
     print = oldPrint
     input:SetText("5")
     input.scripts.OnEnterPressed(input)
     assert(EZMasterLootDB.recentLootLimit == 5 and #recentHistoryRows() == 5
-        and recentScroll.mouseWheelEnabled and recentScroll.height == 74
-        and recentScroll:GetVerticalScrollRange() == 52 and not visibleText("LAST 5 AWARDS"),
+        and recentScroll.mouseWheelEnabled and recentScroll.height == 110
+        and recentScroll:GetVerticalScrollRange() == 76 and not visibleText("LAST 5 AWARDS"),
         "recent loot limit did not create an independently scrollable list")
     assert(not recentScroll.ScrollBar.ScrollUpButton.shown
         and not recentScroll.ScrollBar.ScrollDownButton.shown
-        and recentScroll.ScrollBar.thumb.width == 4,
+        and recentScroll.ScrollBar.thumb.width == 5,
         "recent loot scrollbar did not use the minimal arrowless style")
     window.scroll.verticalScrollRange = 200
     window.scroll:SetVerticalScroll(30)
     recentScroll.scripts.OnMouseWheel(recentScroll, -1)
-    assert(recentScroll:GetVerticalScroll() == 26 and window.scroll:GetVerticalScroll() == 30,
+    assert(recentScroll:GetVerticalScroll() == 38 and window.scroll:GetVerticalScroll() == 30,
         "mouse wheel did not scroll the recent loot panel independently")
     recentScroll.scripts.OnMouseWheel(recentScroll, -1)
     recentScroll.scripts.OnMouseWheel(recentScroll, -1)
-    assert(recentScroll:GetVerticalScroll() == 52 and window.scroll:GetVerticalScroll() == 56,
+    assert(recentScroll:GetVerticalScroll() == 76 and window.scroll:GetVerticalScroll() == 68,
         "mouse wheel did not pass to the main list at the recent loot boundary")
     recentScroll.scripts.OnMouseWheel(recentScroll, 1)
     EML.Refresh()
-    assert(recentScroll:GetVerticalScroll() == 26, "recent loot scroll position was lost on refresh")
+    assert(recentScroll:GetVerticalScroll() == 38, "recent loot scroll position was lost on refresh")
     window.historySearch:SetText("not-a-match")
     assert(#recentHistoryRows() == 5 and visibleText("No matching items or players"),
         "player search filtered the recent loot panel")
@@ -220,9 +233,16 @@ do
     assert(EZMasterLootDB.recentLootLimit == 1 and #recentHistoryRows() == 1,
         "minimum recent loot limit was not applied")
     input:SetText("4")
-    settings.saveButton.scripts.OnClick()
-    assert(not settings.shown and EZMasterLootDB.recentLootLimit == 4 and #recentHistoryRows() == 4,
-        "saving settings did not apply the recent loot limit")
+    input.scripts.OnEditFocusLost(input)
+    assert(EZMasterLootDB.recentLootLimit == 4 and #recentHistoryRows() == 4,
+        "leaving the field did not apply the recent loot limit")
+    settings.recentPlus.scripts.OnClick()
+    assert(EZMasterLootDB.recentLootLimit == 5 and input:GetText() == "5" and #recentHistoryRows() == 5,
+        "the recent loot plus button did not apply")
+    settings.recentMinus.scripts.OnClick()
+    assert(EZMasterLootDB.recentLootLimit == 4 and #recentHistoryRows() == 4,
+        "the recent loot minus button did not apply")
+    settings.closeButton.scripts.OnClick()
     window.settingsButton.scripts.OnClick()
     assert(input:GetText() == "4", "reopening settings did not restore the recent loot limit")
     input:SetText("3")
@@ -235,17 +255,17 @@ do
     local fullHistory = EZMasterLootDB.history
     EZMasterLootDB.history = {fullHistory[1], fullHistory[2]}
     EML.Refresh()
-    assert(#recentHistoryRows() == 2 and recentHistoryRows()[2].item.label == historyLinkVariant,
+    assert(#recentHistoryRows() == 2 and recentHistoryRows()[2].item.label == historyNameVariant,
         "recent loot did not handle fewer than three awards")
     EZMasterLootDB.history = {fullHistory[1]}
     EML.Refresh()
-    assert(#recentHistoryRows() == 1 and recentHistoryRows()[1].item.label == historyLink,
+    assert(#recentHistoryRows() == 1 and recentHistoryRows()[1].item.label == historyName,
         "recent loot did not handle a single award")
     EZMasterLootDB.history = {{item = historyLink, recipient = "Unknown"}}
     EML.Refresh()
     assert(recentHistoryRows()[1].method.label == "Unknown"
-        and recentHistoryRows()[1].methodBadge.color[1] > recentHistoryRows()[1].methodBadge.color[3],
-        "reused recent badge did not reset for an unknown method")
+        and recentHistoryRows()[1].method.textColor[1] > recentHistoryRows()[1].method.textColor[3],
+        "reused recent row did not reset for an unknown method")
     recentHistoryRows()[1].scripts.OnEnter(recentHistoryRows()[1])
     assert(GameTooltip.lastAddedLine == "Award: Unknown - Unknown - unknown time",
         "recent tooltip did not handle missing award details")
@@ -267,18 +287,18 @@ do
         "recent loot did not reuse its rows after the history changed")
 end
 assert(historyPlayerRow("Alice") and historyPlayerRow("Bob") and historyPlayerRow("Alice-Realm")
-    and historyPlayerRow("Alice").count.label == "3 AWARDS"
+    and historyPlayerRow("Alice").count.label == "3"
     and not lootRow("History Sword") and not lootRow("History Blade") and #historyDetails() == 0,
     "history did not group players or reset the previous selection")
-assert(historyPlayerRow("Alice").height == 22 and historyPlayerRow("Alice").countBadge.height == 18
-    and historyPlayerRow("Alice").point[3] - historyPlayerRow("Alice-Realm").point[3] == 26,
+assert(historyPlayerRow("Alice").height == 28 and historyPlayerRow("Alice").countBadge.height == 18
+    and historyPlayerRow("Alice").point[3] - historyPlayerRow("Alice-Realm").point[3] == 32,
     "history player rows are not compact or evenly spaced")
 historyPlayerRow("Alice").scripts.OnClick(historyPlayerRow("Alice"), "RightButton")
 assert(not lootRow("History Sword") and not actionButton("DELETE"), "right-click changed a history player")
 historyPlayerRow("Alice").scripts.OnClick(historyPlayerRow("Alice"), "LeftButton")
 assert(lootRow("History Sword") and lootRow("History Blade")
     and lootRow("History Sword").trackingLabel.label == "2 AWARDS" and #historyDetails() == 0
-    and historyPlayerRow("Alice").point[3] - lootRow("History Sword").point[3] == 26,
+    and historyPlayerRow("Alice").point[3] - lootRow("History Sword").point[3] == 32,
     "expanding a player did not show only their grouped items")
 assert(lootRow("History Sword").disclosure.label == "+"
     and lootRow("History Blade").disclosure.label == "+"
@@ -292,7 +312,7 @@ assert(lootRow("History Sword").disclosure.label == "+"
             - lootRow("History Sword").trackingLabel.width,
     "collapsed history items lack a disclosure or overlap their award count")
 assert(lootRow("History Sword").text.fontObject == "GameFontHighlightSmall"
-    and lootRow("History Sword").text.point[4] == recent[1].item.point[4],
+    and lootRow("History Sword").text.point[4] == 6,
     "history item text and icons are not styled or spaced consistently")
 assert(lootRow("History Sword").height == lootRow("History Sword").icon.height + 2
     and lootRow("History Sword").icon.width == 20
@@ -316,28 +336,27 @@ assert(#details == 2 and details[1].player.label == "Alice" and details[1].metho
     and details[2].player.label == "alice" and details[2].method.label == "Disenchant"
     and details[2].roll.label == "No roll",
     "expanded item did not show the player's award data in history order")
-assert(details[1].methodBadge.color[2] > details[1].methodBadge.color[1]
-    and details[2].methodBadge.color[3] > details[2].methodBadge.color[2],
-    "history method badges are missing")
+assert(details[1].method.textColor[2] > details[1].method.textColor[1]
+    and details[2].method.textColor[3] > details[2].method.textColor[2],
+    "history method colors are missing")
 assert(details[1].height == 22 and details[1].point[3] - details[2].point[3] == 26
     and details[1].player.point[1] == "LEFT" and details[1].method.point[1] == "LEFT"
-    and details[1].methodBadge.point[2] - details[1].player.point[2] - details[1].player.width == 6
-    and details[1].method.point[2] == details[1].methodBadge.point[2] + 4
-    and details[1].methodBadge.point[2] + details[1].methodBadge.width < details[1].roll.point[2]
+    and details[1].player.point[2] + details[1].player.width < details[1].method.point[2]
+    and details[1].method.point[2] + details[1].method.width < details[1].roll.point[2]
     and details[1].roll.point[1] == "LEFT"
     and not details[1].time and not details[1].timeBadge and not details[1].item,
     "award rows are not compact or still show the time or item")
 details[1].scripts.OnEnter(details[1])
 assert(preview.shown and not GameTooltip.shown and preview.date.label == "Awarded: first"
     and preview.playerHeader.shown and preview.plusHeader.shown and preview.rollHeader.shown
-    and preview.rows[1].text.label == "1. Alice" and preview.rows[1].plus.label == "+0"
+    and preview.rows[1].text.label == "Alice" and preview.rows[1].plus.label == "+0"
     and preview.rows[1].score.label == "77" and not preview.rows[1].awardedLabel
-    and preview.rows[2].text.label == "2. Bob" and preview.rows[2].plus.label == "+1"
+    and preview.rows[2].text.label == "Bob" and preview.rows[2].plus.label == "+1"
     and preview.rows[2].score.label == "55"
     and preview.rows[1].background.color[1] > preview.rows[2].background.color[1],
     "first award tooltip omitted its date, roll order, or awarded player")
 details[2].scripts.OnEnter(details[2])
-assert(preview.date.label == "Awarded: fourth" and preview.rows[1].text.label == "1. alice"
+assert(preview.date.label == "Awarded: fourth" and preview.rows[1].text.label == "alice"
     and preview.rows[1].plus.label == "+4" and preview.rows[1].score.label == "99"
     and not preview.rows[2].shown, "second award tooltip showed the wrong saved roll history")
 details[1].scripts.OnLeave(details[1])
@@ -361,7 +380,7 @@ do
     award.recipient = "Alice-RealmC"
     award.rollHistory.entries = {award.rollHistory.entries[1]}
     details[1].scripts.OnEnter(details[1])
-    assert(preview.rows[1].background.color[1] == 0.10,
+    assert(preview.rows[1].background.color[1] == 0.11,
         "different realm was incorrectly highlighted")
     award.recipient = "Alice-RealmA"
     award.rollHistory.entries[1].name = "Alice"
@@ -381,9 +400,10 @@ do
     EML.Refresh()
     details = historyDetails()
     details[1].scripts.OnEnter(details[1])
-    assert(preview.rows[40].text.label == "40. Player40" and preview.rows[40].plus.label == "+0"
+    assert(preview.rows[40].rank.label == "40" and preview.rows[40].text.label == "Player40"
+        and preview.rows[40].plus.label == "+0"
         and preview.rows[40].score.label == "61" and preview.hint.shown
-        and preview.content.width == 232 and preview.width == 244 and preview.rows[40].width == 232
+        and preview.content.width == 260 and preview.width == 272 and preview.rows[40].width == 260
         and preview.rows[1].background.color[1] == preview.rows[40].background.color[1]
         and preview.scroll.height == 277 and preview.scroll:GetVerticalScrollRange() == 840,
         "roll history tooltip omitted entries from a full raid")
@@ -409,7 +429,7 @@ do
     EML.Refresh()
     details = historyDetails()
     details[1].scripts.OnEnter(details[1])
-    assert(preview.content.width == 232 and preview.rows[1].width == preview.content.width
+    assert(preview.content.width == 260 and preview.rows[1].width == preview.content.width
         and preview.rows[1].background.color[1] > preview.rows[2].background.color[1],
         "roll preview did not restore the recipient highlight after a different preview")
     details[1].scripts.OnLeave(details[1])
@@ -417,7 +437,7 @@ end
 assert(details[1].point[2] > lootRow("History Sword").point[2]
     and details[1].point[2] + details[1].width <= lootRow("History Sword").point[2] + lootRow("History Sword").width
     and details[1].point[3] <= lootRow("History Sword").point[3] - lootRow("History Sword").height
-    and details[1].point[2] + details[1].player.point[2] == historyPlayerRow("Alice").text.point[2]
+    and details[1].point[2] + details[1].player.point[2] > historyPlayerRow("Alice").text.point[2]
     and details[1].roll.point[2] + details[1].roll.width <= details[1].width,
     "history award details are not indented or overlap the item row")
 assert(historyPlayerRow("Alice").selection.shown and lootRow("History Sword").selection.shown
@@ -644,7 +664,7 @@ EZMasterLootDB.history[#EZMasterLootDB.history + 1] = {
 EML.Refresh()
 assert(not actionButton("ALL PLAYERS") and not window.historyDropdown, "history dropdown is still present")
 local search = window.historySearch
-assert(search.placeholder.label == "Search items or players..." and search.placeholder.shown,
+assert(search.placeholder.label == "Search items or players" and search.placeholder.shown,
     "history search does not describe both supported search types")
 search:SetFocus()
 local focusCalls = search.focusCalls
@@ -659,7 +679,7 @@ assert(search:GetText() == "bLaDe" and search.focusCalls == focusCalls and windo
 EML.Refresh()
 assert(search:HasFocus() and search.focusCalls == focusCalls,
     "background refresh disturbed the search focus")
-assert(visibleText("LOOT BY ITEM") and not visibleText("LOOT BY PLAYER")
+assert(visibleText("BY ITEM") and not visibleText("BY PLAYER")
     and not historyPlayerRow("Alice") and not historyPlayerRow("Alice-Realm")
     and not historyPlayerRow("BladeFan") and lootRow("History Blade")
     and not lootRow("History Sword") and lootRow("History Blade").trackingLabel.label == "2 AWARDS"
@@ -704,7 +724,7 @@ assert(lootRow("History Sword") and not lootRow("History Blade"),
     "matching player did not show their awards with nonmatching item names")
 search:SetText("aLiCe")
 assert(historyPlayerRow("Alice") and historyPlayerRow("Alice-Realm") and not historyPlayerRow("Bob")
-    and historyPlayerRow("Alice").count.label == "3 AWARDS",
+    and historyPlayerRow("Alice").count.label == "3",
     "player search did not include all case-insensitive recipient awards")
 historyPlayerRow("Alice").scripts.OnClick(historyPlayerRow("Alice"), "LeftButton")
 assert(lootRow("History Sword") and lootRow("History Blade"),
@@ -721,9 +741,9 @@ assert(noMatches and noMatches.label:find("Try a different search.", 1, true)
     and noMatches.label:find("|cff9ba1ad", 1, true) and noMatches:GetStringWidth() <= 365
     and not historyPlayerRow("Alice-Realm"),
     "search did not treat pattern characters literally or show the empty state")
-assert(#recentHistoryRows() == 3 and recentHistoryRows()[1].item.label == historyLink
-    and recentHistoryRows()[2].item.label == historyLinkVariant
-    and recentHistoryRows()[3].item.label == otherLink,
+assert(#recentHistoryRows() == 3 and recentHistoryRows()[1].item.label == historyName
+    and recentHistoryRows()[2].item.label == historyNameVariant
+    and recentHistoryRows()[3].item.label == "|cff0070dd|Hitem:18832:0:0:0|hHistory Blade|h|r",
     "search incorrectly filtered recent awards")
 search:SetText("")
 assert(search.placeholder.shown and historyPlayerRow("Alice") and historyPlayerRow("Bob")
@@ -752,9 +772,13 @@ do
     assert(player.clicks[2] == nil and player.deleteButton.parent == player
         and player.deleteButton.icon.texture == "Interface\\AddOns\\EZMasterLoot\\media\\trash.tga"
         and player.deleteButton.width == 20 and player.deleteButton.icon.width == 14
-        and player.text.point[2] + player.text.width < player.width + player.countBadge.point[2] - player.countBadge.width
-        and player.width + player.countBadge.point[2] < player.width + player.deleteButton.point[4] - player.deleteButton.width,
+        and player.text.point[2] + player.text.width < player.width + player.deleteButton.point[4] - player.deleteButton.width,
         "player trash icon or row layout is incorrect")
+    local collapsed = historyPlayerRow("Bob")
+    assert(not collapsed.deleteButton.shown, "a collapsed player showed a trash icon without hover")
+    collapsed.scripts.OnEnter(collapsed)
+    assert(collapsed.deleteButton.shown, "hovering a player did not reveal their trash icon")
+    collapsed.scripts.OnLeave(collapsed)
     player.deleteButton.scripts.OnEnter(player.deleteButton)
     assert(GameTooltip.label == "Delete this player's loot history" and player.deleteButton.icon.vertexColor[1] == 1,
         "player trash icon did not show its tooltip or hover state")
@@ -788,7 +812,7 @@ do
     item.deleteButton.scripts.OnClick()
     assert(visibleText("Delete 2 awards for this player's item?"), "player item deletion scope is unclear")
     actionButton("DELETE").scripts.OnClick()
-    assert(#EZMasterLootDB.history == 4 and historyPlayerRow("Alice").count.label == "1 AWARD"
+    assert(#EZMasterLootDB.history == 4 and historyPlayerRow("Alice").count.label == "1"
         and not lootRow("History Sword") and lootRow("History Blade")
         and EZMasterLootDB.history[1].recipient == "Bob" and EZMasterLootDB.history[2].recipient == "Alice-Realm",
         "item deletion removed another player's awards or failed to group matching item IDs")
@@ -817,7 +841,7 @@ do
     assert(visibleText("Delete this award?"), "refresh discarded individual award confirmation")
     actionButton("DELETE").scripts.OnClick()
     assert(#EZMasterLootDB.history == 5 and EZMasterLootDB.history[1] == firstAward
-        and EZMasterLootDB.history[2] ~= secondAward and historyPlayerRow("Alice").count.label == "2 AWARDS"
+        and EZMasterLootDB.history[2] ~= secondAward and historyPlayerRow("Alice").count.label == "2"
         and lootRow("History Sword").trackingLabel.label == "1 AWARD"
         and #recentHistoryRows() == 3 and EZMasterLootDB.plusPlayers.alice.count == 9,
         "deleting an individual award changed another identical award or standings")
@@ -903,7 +927,9 @@ do
     EML.Refresh()
 end
 search:SetText("alice")
-actionButton("CLEAR").scripts.OnClick()
+raidCard(nil).deleteButton.scripts.OnClick()
+assert(#EZMasterLootDB.history > 0, "clearing history did not ask for confirmation")
+actionButton("CONFIRM").scripts.OnClick()
 assert(#EZMasterLootDB.history == 0 and visibleText("No loot history yet.")
     and #recentHistoryRows() == 0 and visibleText("No recent awards.")
     and search:GetText() == "" and search.placeholder.shown, "clearing history did not reset the view")
@@ -911,7 +937,7 @@ EZMasterLootDB.history = historyBeforeViewTest
 window.lootTab.scripts.OnClick()
 assert(not search.shown and not search:HasFocus(), "history search remained active after leaving history")
 SlashCmdList.EZMASTERLOOT("history")
-assert(historyPlayerRow("TestPlayerB") and visibleText("LOOT HISTORY"), "/ezml history did not open the history tab")
+assert(historyPlayerRow("TestPlayerB") and window.historyTab.indicator.shown, "/ezml history did not open the history tab")
 
 SlashCmdList.EZMASTERLOOT("live")
 assert(#EZMasterLootDB.history == 1, "leaving test mode lost history")
