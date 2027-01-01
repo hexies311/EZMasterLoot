@@ -65,6 +65,21 @@ Browse recent loot and awards by player, or search by item or player. Raid recor
 
 ![Browsing recent awards and searching loot history by item](screenshots/history.gif)
 
+### Raid records
+Each raid gets its own loot history and +1 standings. See [History and settings](#history-and-settings) for the details.
+
+**Entering a raid starts a record automatically**
+
+![A new Hyjal Summit record recording after entering the raid](screenshots/raid-auto-start.gif)
+
+**Come back and continue today's record**
+
+![Choosing CONTINUE TODAY to resume the Hyjal Summit record](screenshots/raid-continue.gif)
+
+**Or start a second record for the same raid**
+
+![Choosing START NEW to add a second Hyjal Summit record](screenshots/raid-start-new.gif)
+
 ### Recorded roll details
 Expand a player and item, then hover over an award to see the saved roll order, roll values, and +1 counts, with the recipient highlighted. Trash icons let you remove a player, item, or individual award after confirmation; a player's icon appears when you hover over or expand their row.
 
