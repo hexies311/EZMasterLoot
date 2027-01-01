@@ -149,22 +149,22 @@ end
 do
     local function settingsText(label)
         for _, frame in ipairs(frames) do
-            if frame.parent == settings and frame.kind == "FontString" and frame.label == label then return frame end
+            if frame.parent == settings.content and frame.kind == "FontString" and frame.label == label then return frame end
         end
         error("settings text missing: " .. label)
     end
     local sections = {
-        {label = "DISTRIBUTION", controls = {settings.bankEdit, settings.deEdit, settings.confirmAwardsButton}},
+        {label = "LOOTING", controls = {settings.bankEdit, settings.deEdit, settings.confirmAwardsButton,
+            settings.showOnLootButton, settings.showOnMenuRollButton, settings.keepOpenButton}},
         {label = "ROLLS", controls = {settings.durationPlus, settings.plusEnabledButton}},
-        {label = "GROUP LOOT", controls = {settings.masterLooterButton, settings.thresholdButtons[1]}},
-        {label = "DISPLAY", controls = {
-            settings.sizePlus, settings.showOnLootButton, settings.showOnMenuRollButton,
-            settings.keepOpenButton, settings.activeRollBarButton, settings.minibarPlus,
-            settings.recentPlus, settings.syncViewButton}},
+        {label = "GROUP", controls = {settings.masterLooterButton, settings.thresholdButtons[1],
+            settings.sharingButton}},
+        {label = "DISPLAY", controls = {settings.sizePlus, settings.activeRollBarButton,
+            settings.minibarPlus, settings.recentPlus}},
     }
     for i, section in ipairs(sections) do
         local top = settingsText(section.label).point[3]
-        local bottom = sections[i + 1] and settingsText(sections[i + 1].label).point[3] or -612
+        local bottom = sections[i + 1] and settingsText(sections[i + 1].label).point[3] or -settings.content.height
         local previousBottom = top - 14
         for _, control in ipairs(section.controls) do
             assert(control.point[3] < previousBottom and control.point[3] - control.height > bottom,
@@ -187,18 +187,18 @@ do
         {"Minibar", settings.activeRollBarButton},
         {"Minibar fade after", settings.minibarPlus},
         {"Recent loot shown", settings.recentPlus},
-        {"Follow loot master", settings.syncViewButton},
+        {"Sharing", settings.sharingButton, 0},
     }
     for _, row in ipairs(rows) do
         local label, control = settingsText(row[1]), row[2]
         assert(label.point[3] == control.point[3] - (row[3] or 6)
             and label.point[2] + label:GetStringWidth() + 8 < control.point[2]
-            and control.point[2] + control.width == settings.width - 18,
+            and control.point[2] + control.width == settings.content.width - 18,
             row[1] .. " is not aligned or overlaps its control")
     end
     assert(settingsText("Threshold").point[2] + settingsText("Threshold"):GetStringWidth()
         < settings.thresholdButtons[1].point[2], "the threshold label overlaps its control")
-    assert(settingsText("Changes save automatically") and not settings.saveButton,
+    assert(visibleText("Changes save automatically").parent == settings and not settings.saveButton,
         "settings still ask the user to save")
 end
 do

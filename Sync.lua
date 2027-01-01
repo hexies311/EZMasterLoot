@@ -2,10 +2,13 @@
 --
 -- A message is newline separated records of tab separated fields:
 --   H                                   a viewer asks for everything
+--   P                                   a viewer is still following
+--   B                                   a viewer stopped following
+--   Q  session  award                   a viewer asks for one past award's roll details
 --   V  version  session  sequence       starts every loot master message
 --   S  key  fields...                   a loot item (L#), roll (R#), entry (E#:name), award (A#),
 --                                       standings heading (M), player (P:name), rules text (Tkey:#)
---                                       or past award (H#)
+--                                       past award (H#) or its roll details (Q#, X#:n)
 --   D  key                              that record is gone
 
 local _, EML = ...
@@ -21,6 +24,7 @@ Sync.STALE_SECONDS = 45
 local sent, sequence, session = {}, 0, nil
 local nextSend, lastSent, lastResend, resendWanted = 0, nil, nil, false
 local mirror, nextHello, wantHello = nil, 0, false
+local nextPing, following, viewers = 0, false, {}
 local lastSend, lastHeard = "nothing sent yet", "nothing received"
 local seenAwards = {}
 
@@ -80,7 +84,11 @@ local function Share(now, channel)
             end
         end
     end
-    if #changes == 0 and lastSent and now - lastSent < PING_INTERVAL then return end
+    if #changes == 0 and lastSent and now - lastSent < PING_INTERVAL then
+        -- Building the snapshot is the costly part, so don't repeat it every frame.
+        nextSend = now + SEND_INTERVAL
+        return
+    end
     if not Send(message, channel) then
         nextSend = now + RETRY_DELAY
         return
@@ -89,8 +97,20 @@ local function Share(now, channel)
     for _, change in ipairs(changes) do sent[change.key] = change.signature end
 end
 
+local function StopSharing(now, channel)
+    -- Also answers viewers who missed the first notice.
+    if (sequence == 0 and not resendWanted) or now < nextSend then return end
+    if not Send("O", channel) then
+        nextSend = now + RETRY_DELAY
+        return
+    end
+    sent, sequence, lastSent, resendWanted = {}, 0, nil, false
+    nextSend = now + SEND_INTERVAL
+end
+
 local function NewMirror(leader, id)
-    return {leader = leader, session = id, loot = {}, rolls = {}, players = {}, text = {}, history = {}}
+    return {leader = leader, session = id, loot = {}, rolls = {}, players = {}, text = {}, history = {},
+        details = {}, detailRolls = {}, requested = {}}
 end
 
 local function MirrorRoll(id)
@@ -124,13 +144,25 @@ local function Apply(fields, now)
     local player = key:match("^P:(.+)$")
     local textKey, part = key:match("^T(%a+):(%d+)$")
     local history = tonumber(key:match("^H(%d+)$"))
-    if history then
+    local detail = tonumber(key:match("^Q(%d+)$"))
+    local detailID, index = key:match("^X(%d+):(%d+)$")
+    if detail then
+        mirror.details[detail] = not remove and {count = tonumber(fields[3]) or -1, finished = fields[4] == "1",
+            plusEnabled = fields[5] == "1", trackingInterrupted = fields[6] == "1"} or nil
+    elseif detailID then
+        detailID = tonumber(detailID)
+        mirror.detailRolls[detailID] = mirror.detailRolls[detailID] or {}
+        mirror.detailRolls[detailID][tonumber(index)] = not remove and {name = fields[3],
+            value = tonumber(fields[4]) or fields[4], kind = fields[5] ~= "" and fields[5] or nil,
+            plus = tonumber(fields[6]), class = fields[7] ~= "" and fields[7] or nil} or nil
+    elseif history then
         mirror.history[history] = not remove and {id = history, item = fields[3], recipient = fields[4],
             class = fields[5] ~= "" and fields[5] or nil, method = fields[6], roll = tonumber(fields[7]),
             time = fields[8] ~= "" and fields[8] or nil, simulated = fields[9] == "1" or nil} or nil
     elseif key == "M" then
         mirror.standings = not remove and {state = fields[3], name = fields[4], started = tonumber(fields[5]),
-            label = fields[6], plusEnabled = fields[7] == "1", id = tonumber(fields[8])} or nil
+            label = fields[6], plusEnabled = fields[7] == "1", id = tonumber(fields[8]),
+            total = tonumber(fields[9])} or nil
     elseif player then
         mirror.players[player] = not remove and {name = fields[3], count = tonumber(fields[4]) or 0,
             class = fields[5] ~= "" and fields[5] or nil} or nil
@@ -184,14 +216,34 @@ end
 function Sync.OnMessage(prefix, message, channel, sender)
     if not Readable(prefix) or prefix ~= PREFIX or not Readable(message) or not Readable(sender)
         or type(message) ~= "string" or type(sender) ~= "string" then return end
-    lastHeard = (message == "H" and "a hello" or "data") .. " from " .. sender
-    if message == "H" then
-        resendWanted = true
+    lastHeard = (message == "H" and "a hello" or message == "P" and "a ping"
+        or message == "B" and "a goodbye" or "data") .. " from " .. sender
+    if message == "H" or message == "P" then
+        viewers[sender] = GetTime()
+        if message == "H" then resendWanted = true end
+        return
+    end
+    if message == "B" then
+        viewers[sender] = nil
+        return
+    end
+    if message:sub(1, 2) == "Q\t" then
+        local fields = Split(message)
+        local id = tonumber(fields[3])
+        if id and fields[2] == session and EML.IsMasterLooter() then EML.ShareRolls(id) end
         return
     end
     if EML.IsMasterLooter() then return end
     local leader = EML.CurrentMasterLooter()
     if not SameName(sender, leader) then return end
+    -- The loot master turned sharing off.
+    if message == "O" then
+        if mirror then
+            mirror, wantHello = nil, false
+            EML.SyncChanged()
+        end
+        return
+    end
     local header, changed, now = nil, false, GetTime()
     for record in message:gmatch("[^\n]+") do
         local fields = Split(record)
@@ -221,7 +273,7 @@ function Sync.OnMessage(prefix, message, channel, sender)
 end
 
 function Sync.Active()
-    return mirror ~= nil and EZMasterLootDB.syncView and not EML.IsTesting() and not EML.IsMasterLooter()
+    return mirror ~= nil and EZMasterLootDB.sharing and not EML.IsTesting() and not EML.IsMasterLooter()
 end
 
 function Sync.Leader()
@@ -259,6 +311,33 @@ function Sync.History()
     return history
 end
 
+-- How many history entries have arrived, out of how many the loot master is sharing.
+function Sync.HistoryProgress()
+    local received = 0
+    for _ in pairs(mirror and mirror.history or {}) do received = received + 1 end
+    return received, mirror and mirror.standings and mirror.standings.total or 0
+end
+
+-- "loading" until every roll has arrived, nil when the loot master saved none.
+function Sync.RollHistory(id)
+    local head = mirror and mirror.details[id]
+    if not head then return "loading" end
+    if head.count < 0 then return nil end
+    local entries = {}
+    for index = 1, head.count do
+        entries[index] = mirror.detailRolls[id] and mirror.detailRolls[id][index]
+        if not entries[index] then return "loading" end
+    end
+    return {finished = head.finished, plusEnabled = head.plusEnabled,
+        trackingInterrupted = head.trackingInterrupted, entries = entries}
+end
+
+function Sync.RequestRolls(id)
+    local channel, now = Channel(), GetTime()
+    if not (mirror and channel) or (mirror.requested[id] and now - mirror.requested[id] < 5) then return end
+    if Send(table.concat({"Q", mirror.session, id}, "\t"), channel) then mirror.requested[id] = now end
+end
+
 function Sync.Text(key)
     local parts, text = mirror and mirror.text[key] or {}, ""
     local index = 1
@@ -282,14 +361,28 @@ function Sync.PrintStatus()
     print("|cff33ff99EZMasterLoot sync:|r")
     print("Group channel: " .. tostring(Channel()) .. "; loot master: " .. tostring(EML.CurrentMasterLooter()))
     print("I am loot master: " .. tostring(EML.IsMasterLooter()) .. "; test mode: " .. tostring(EML.IsTesting())
-        .. "; follow: " .. tostring(EZMasterLootDB.syncView))
+        .. "; sharing: " .. tostring(EZMasterLootDB.sharing))
     print("Last sent: " .. lastSend)
     print("Last received: " .. lastHeard)
     print("Viewing: " .. tostring(Sync.Active() and true or false))
 end
 
+-- "on" while connected to someone, "waiting" while sharing with no one, or "off".
+function Sync.Status()
+    if not EZMasterLootDB or EZMasterLootDB.sharing == nil then return end
+    if not EZMasterLootDB.sharing then return "off" end
+    if not Channel() then return "waiting" end
+    if EML.IsMasterLooter() then
+        for _, heard in pairs(viewers) do
+            if GetTime() - heard < Sync.STALE_SECONDS then return "on" end
+        end
+        return "waiting"
+    end
+    return Sync.Active() and Sync.Age() < Sync.STALE_SECONDS and "on" or "waiting"
+end
+
 function Sync.Tick(now)
-    if not EZMasterLootDB or EZMasterLootDB.syncView == nil then return end
+    if not EZMasterLootDB or EZMasterLootDB.sharing == nil then return end
     local channel = Channel()
     local leading = channel and EML.IsMasterLooter()
     if mirror then
@@ -300,21 +393,45 @@ function Sync.Tick(now)
         end
     end
     if leading then
-        Share(now, channel)
+        if EZMasterLootDB.sharing then
+            Share(now, channel)
+        else
+            viewers = {}
+            StopSharing(now, channel)
+        end
         return
     end
-    sent, resendWanted, lastSent = {}, false, nil
+    -- This runs every frame, so don't make new tables unless there is something to clear.
+    if next(sent) then sent = {} end
+    if next(viewers) then viewers = {} end
+    resendWanted, lastSent = false, nil
     if not channel then
         EML.raid.shared = nil
-        nextHello = 0
+        nextHello, following = 0, false
         return
     end
-    if not EZMasterLootDB.syncView or now < nextHello then return end
-    -- Quiet while the loot master is being heard and nothing is missing.
-    if mirror and not wantHello and now - mirror.heard < Sync.STALE_SECONDS then return end
-    local leader = EML.CurrentMasterLooter()
-    if leader == "Master loot off" or leader == "Unknown" or leader == "Unavailable" then return end
-    if Send("H", channel) then nextHello, wantHello = now + HELLO_INTERVAL, false end
+    if not EZMasterLootDB.sharing then
+        if following and now >= nextSend then
+            if Send("B", channel) then
+                following, nextPing = false, 0
+            else
+                nextSend = now + RETRY_DELAY
+            end
+        end
+        return
+    end
+    local heard = mirror and now - mirror.heard < Sync.STALE_SECONDS
+    -- No hello while the loot master is being heard and nothing is missing.
+    if (not heard or wantHello) and now >= nextHello then
+        local leader = EML.CurrentMasterLooter()
+        if leader == "Master loot off" or leader == "Unknown" or leader == "Unavailable" then return end
+        if Send("H", channel) then
+            nextHello, wantHello, nextPing = now + HELLO_INTERVAL, false, now + PING_INTERVAL
+            following = true
+        end
+    elseif heard and now >= nextPing and Send("P", channel) then
+        nextPing, following = now + PING_INTERVAL, true
+    end
 end
 
 local frame = CreateFrame("Frame")
@@ -324,4 +441,12 @@ end
 local ok, err = pcall(frame.RegisterEvent, frame, "CHAT_MSG_ADDON")
 if not ok then print("|cffff5555EZMasterLoot:|r Could not register CHAT_MSG_ADDON: " .. tostring(err)) end
 frame:SetScript("OnEvent", function(_, _, ...) Sync.OnMessage(...) end)
-frame:SetScript("OnUpdate", function() Sync.Tick(GetTime()) end)
+local nextDots = 0
+frame:SetScript("OnUpdate", function()
+    local now = GetTime()
+    Sync.Tick(now)
+    if now >= nextDots then
+        nextDots = now + 0.5
+        EML.UpdateLiveDots()
+    end
+end)

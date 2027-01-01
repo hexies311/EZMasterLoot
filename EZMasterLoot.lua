@@ -20,7 +20,7 @@ local defaults = {
     activeRollBarScale = 1,
     minibarSeconds = 5,
     plusEnabled = true,
-    syncView = true,
+    sharing = true,
     recentLootLimit = 3,
     lootRules = "",
     discordLink = "",
@@ -1619,8 +1619,8 @@ function EML.UpdateActiveRollBar()
         background:SetColorTexture(0.059, 0.063, 0.078, 0.94)
         local title = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         frame.title = title
-        title:SetPoint("LEFT", 9, 0)
-        title:SetWidth(130)
+        title:SetPoint("LEFT", 24, 0)
+        title:SetWidth(115)
         title:SetJustifyH("LEFT")
         title:SetText("|cffffc66dEZ|rMasterLoot")
         local function addShortcut(name, offset, texture, tooltip, action)
@@ -1665,6 +1665,7 @@ function EML.UpdateActiveRollBar()
             "Settings", function() EML.ToggleSettings() end)
         addShortcut("openButton", -22, "Interface\\AddOns\\EZMasterLoot\\media\\expand.tga",
             "Expand EZMasterLoot", function() EML.ExpandMinibar() end)
+        frame.liveDot = EML.AddLiveDot(header, "LEFT", 4, 0)
         local function savePosition()
             local left, top = frame:GetLeft(), frame:GetTop()
             if not IsReadable(left) or not IsReadable(top)
@@ -2241,7 +2242,7 @@ local function CreateMainWindow()
     CreateShell(mainFrame, 66)
 
     mainFrame.title = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-    mainFrame.title:SetPoint("TOPLEFT", 16, -11)
+    mainFrame.title:SetPoint("TOPLEFT", 32, -11)
     mainFrame.title:SetWidth(150)
     mainFrame.title:SetJustifyH("LEFT")
     mainFrame.title:SetText("|cffffc66dEZ|rMasterLoot")
@@ -2264,6 +2265,7 @@ local function CreateMainWindow()
     settings:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -40, -8)
     EML.AddIconChip(settings, "settings.tga", 14)
     settings:SetScript("OnClick", function() EML.ToggleSettings() end)
+    mainFrame.liveDot = EML.AddLiveDot(mainFrame, "TOPLEFT", 10, -10)
     
     local lootTab = CreateHeaderButton(mainFrame, "Loot", 80, 24)
     mainFrame.lootTab = lootTab
@@ -3003,6 +3005,78 @@ function EML.CreateCard(frame, x, y, width, height, r, g, b)
     return card
 end
 
+EML.liveDots = {}
+
+function EML.UpdateLiveDots()
+    local status = EML.Sync and EML.Sync.Status()
+    for _, dot in ipairs(EML.liveDots) do
+        if not status then
+            dot:Hide()
+        else
+            local r, g, b = 1, 0.36, 0.36
+            if status == "on" then
+                r, g, b = 0.35, 0.86, 0.55
+            elseif status == "waiting" then
+                r, g, b = 1, 0.82, 0.2
+            end
+            dot.core:SetVertexColor(r, g, b, 1)
+            for i, ring in ipairs(dot.halo.rings) do ring:SetVertexColor(r, g, b, i == 1 and 0.18 or 0.32) end
+            if not dot.pulse:IsPlaying() then dot.pulse:Play() end
+            dot:Show()
+        end
+    end
+end
+
+-- The circle in a header that shows the state of sharing, and turns it off or on.
+function EML.AddLiveDot(parent, point, x, y)
+    local dot = CreateFrame("Button", nil, parent)
+    dot:SetSize(18, 18)
+    dot:SetPoint(point, parent, point, x, y)
+    local function circle(owner, size, layer)
+        local texture = owner:CreateTexture(nil, layer)
+        texture:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask")
+        texture:SetSize(size, size)
+        texture:SetPoint("CENTER", dot, "CENTER", 0, 0)
+        return texture
+    end
+    dot.halo = CreateFrame("Frame", nil, dot)
+    dot.halo:SetAllPoints()
+    dot.halo.rings = {circle(dot.halo, 17, "BACKGROUND"), circle(dot.halo, 12, "BORDER")}
+    dot.core = circle(dot, 8, "OVERLAY")
+    dot.pulse = dot.halo:CreateAnimationGroup()
+    dot.pulse:SetLooping("BOUNCE")
+    local fade = dot.pulse:CreateAnimation("Alpha")
+    fade:SetFromAlpha(1)
+    fade:SetToAlpha(0.25)
+    fade:SetDuration(0.9)
+    dot:SetScript("OnEnter", function(self)
+        local text = "Sharing is off. Click to turn it on."
+        if EZMasterLootDB.sharing then
+            local connection = "Sharing is on, but no one is connected"
+            if EML.Sync.Status() == "on" then
+                connection = EML.Sync.Active()
+                    and "Viewing " .. CleanName(EML.Sync.Leader()) .. "'s loot"
+                    or "Sharing your loot with the group"
+            end
+            text = connection .. ". Click to turn sharing off."
+        end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(text)
+        GameTooltip:Show()
+    end)
+    dot:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    dot:SetScript("OnClick", function()
+        GameTooltip:Hide()
+        EZMasterLootDB.sharing = not EZMasterLootDB.sharing
+        if mainFrame then EML.Refresh() end
+        if settingsFrame and settingsFrame:IsShown() then settingsFrame.updateSharingButton() end
+        EML.UpdateLiveDots()
+    end)
+    EML.liveDots[#EML.liveDots + 1] = dot
+    EML.UpdateLiveDots()
+    return dot
+end
+
 function EML.CreateToggle(parent)
     local toggle = CreateFrame("Button", nil, parent)
     toggle:SetSize(40, 22)
@@ -3065,7 +3139,7 @@ end
 local function CreateSettings()
     if settingsFrame then return end
     settingsFrame = CreateFrame("Frame", "EZMasterLootSettings", UIParent)
-    settingsFrame:SetSize(400, 630)
+    settingsFrame:SetSize(416, 540)
     settingsFrame:SetPoint("CENTER")
     settingsFrame:SetFrameStrata("DIALOG")
     settingsFrame:EnableMouse(true)
@@ -3079,24 +3153,46 @@ local function CreateSettings()
     settingsFrame.title:SetPoint("TOPLEFT", 16, -15)
     settingsFrame.title:SetText("|cffffc66dEZ|rMasterLoot  Settings")
 
+    -- The options scroll between the fixed title and footer.
+    local scroll = CreateFrame("ScrollFrame", "EZMasterLootSettingsScrollFrame", settingsFrame,
+        "UIPanelScrollFrameTemplate")
+    settingsFrame.scroll = scroll
+    scroll:SetPoint("TOPLEFT", 0, -48)
+    scroll:SetSize(400, 458)
+    StyleScrollBar(scroll)
+    local content = CreateFrame("Frame", nil, scroll)
+    settingsFrame.content = content
+    content:SetSize(400, 600)
+    scroll:SetScrollChild(content)
+    local function closeLooterMenu()
+        if settingsFrame.looterMenu then settingsFrame.looterMenu:Hide() end
+    end
+    scroll:EnableMouseWheel(true)
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        closeLooterMenu()
+        self:SetVerticalScroll(math.max(0, math.min(self:GetVerticalScrollRange(),
+            self:GetVerticalScroll() - delta * 38)))
+    end)
+    scroll:HookScript("OnVerticalScroll", closeLooterMenu)
+
     local function settingsSection(label, y, cardHeight)
-        local title = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        local title = content:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         title:SetPoint("TOPLEFT", 18, y)
         title:SetTextColor(1, 0.78, 0.43)
         title:SetText(label)
-        EML.CreateCard(settingsFrame, 10, y - 16, 380, cardHeight)
+        EML.CreateCard(content, 10, y - 16, 380, cardHeight)
     end
-    settingsSection("DISTRIBUTION", -54, 100)
-    settingsSection("ROLLS", -178, 66)
-    settingsSection("GROUP LOOT", -268, 66)
-    settingsSection("DISPLAY", -356, 230)
+    settingsSection("LOOTING", -6, 190)
+    settingsSection("ROLLS", -224, 66)
+    settingsSection("GROUP", -320, 102)
+    settingsSection("DISPLAY", -452, 126)
 
     local function settingsLabel(label, y, detail)
-        local title = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local title = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         title:SetPoint("TOPLEFT", 18, detail and y or y - 6)
         title:SetText(label)
         if detail then
-            local sub = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+            local sub = content:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
             sub:SetPoint("TOPLEFT", 18, y - 13)
             sub:SetText(detail)
         end
@@ -3142,7 +3238,7 @@ local function CreateSettings()
 
     local function settingsField(label, x, y, width)
         if label then settingsLabel(label, y) end
-        local input = CreateFrame("EditBox", nil, settingsFrame)
+        local input = CreateFrame("EditBox", nil, content)
         input:SetSize(width, 24)
         input:SetPoint("TOPLEFT", x, y)
         styleInput(input)
@@ -3160,8 +3256,8 @@ local function CreateSettings()
         end, function() input:SetText(EZMasterLootDB[key] or "") end)
         return input
     end
-    local bank = characterField("Bank character", "bankCharacter", -76)
-    local de = characterField("Disenchanter", "disenchanterCharacter", -106)
+    local bank = characterField("Bank character", "bankCharacter", -28)
+    local de = characterField("Disenchanter", "disenchanterCharacter", -58)
     local function updateCharacterColors()
         local classes = RosterClasses()
         for _, input in ipairs({bank, de}) do
@@ -3173,14 +3269,14 @@ local function CreateSettings()
     de:SetScript("OnTextChanged", updateCharacterColors)
     settingsFrame.updateCharacterColors = updateCharacterColors
 
-    settingsLabel("Roll timer", -200)
+    settingsLabel("Roll timer", -246)
     -- The minus, value and plus read as one segmented control.
     local function stepper(y, key, unitText, isValid, invalid, maximum, lessTip, moreTip, changed, options)
         options = options or {}
         local minimum, increment = options.minimum or 1, options.increment or 1
         local read = options.read or function() return EZMasterLootDB[key] end
         local write = options.write or function(value) EZMasterLootDB[key] = value end
-        EML.CreateCard(settingsFrame, 272, y, 110, 24, 0.055, 0.06, 0.075)
+        EML.CreateCard(content, 272, y, 110, 24, 0.055, 0.06, 0.075)
         local field = settingsField(nil, 302, y, 50)
         field:SetJustifyH("CENTER")
         field.border:SetAlpha(0)
@@ -3212,7 +3308,7 @@ local function CreateSettings()
         field:HookScript("OnEditFocusLost", function(self) self.border:SetAlpha(0) end)
 
         local function stepButton(icon, x, step, tooltip)
-            local button = CreateActionButton(settingsFrame)
+            local button = CreateActionButton(content)
             ConfigureActionButton(button, {"", nil, 1, 1, 1}, 28, 24, tooltip, function()
                 local value = (typed() or read()) + step * increment
                 save(math.max(minimum, math.min(maximum, value)))
@@ -3231,14 +3327,14 @@ local function CreateSettings()
         return field, stepButton("minus", 272, -1, lessTip), stepButton("plus", 354, 1, moreTip)
     end
     local duration
-    duration, settingsFrame.durationMinus, settingsFrame.durationPlus = stepper(-200, "rollSeconds", "s",
+    duration, settingsFrame.durationMinus, settingsFrame.durationPlus = stepper(-246, "rollSeconds", "s",
         ValidRollSeconds, "Roll timer must be a whole number between 1 and 2147483647 seconds.", 2147483647,
         "One second less", "One second more")
 
-    settingsLabel("Master looter", -290)
-    local masterButton = CreateActionButton(settingsFrame)
+    settingsLabel("Master looter", -342)
+    local masterButton = CreateActionButton(content)
     settingsFrame.masterLooterButton = masterButton
-    masterButton:SetPoint("TOPLEFT", 188, -290)
+    masterButton:SetPoint("TOPLEFT", 188, -342)
     masterButton.text:ClearAllPoints()
     masterButton.text:SetPoint("LEFT", 10, 0)
     masterButton.text:SetJustifyH("LEFT")
@@ -3251,8 +3347,8 @@ local function CreateSettings()
     masterButton.chevron:SetRotation(-math.pi / 2)
     masterButton.chevron:SetVertexColor(0.55, 0.58, 0.65)
 
-    local thresholdLabel = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    thresholdLabel:SetPoint("TOPLEFT", 18, -326)
+    local thresholdLabel = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    thresholdLabel:SetPoint("TOPLEFT", 18, -378)
     thresholdLabel:SetText("Threshold")
 
     local thresholds = {
@@ -3263,7 +3359,7 @@ local function CreateSettings()
         {name = "Epic", value = 4, r = 0.76, g = 0.40, b = 0.96},
     }
 
-    EML.CreateCard(settingsFrame, 96, -320, 290, 24, 0.055, 0.06, 0.075)
+    EML.CreateCard(content, 96, -372, 290, 24, 0.055, 0.06, 0.075)
     settingsFrame.thresholdButtons = {}
     local function updateThreshold()
         local current = GetLootThreshold and GetLootThreshold()
@@ -3277,7 +3373,7 @@ local function CreateSettings()
     end
     for i, threshold in ipairs(thresholds) do
         local selected = threshold
-        local btn = CreateActionButton(settingsFrame)
+        local btn = CreateActionButton(content)
         ConfigureActionButton(btn, {selected.name, nil, selected.r, selected.g, selected.b}, 55, 20,
             "Set the minimum master loot quality to " .. selected.name .. " for the group", function()
             if SetLootThreshold then
@@ -3292,7 +3388,7 @@ local function CreateSettings()
                 print("|cffff5555EZMasterLoot:|r SetLootThreshold API not available")
             end
         end)
-        btn:SetPoint("TOPLEFT", 98 + (i - 1) * 57, -322)
+        btn:SetPoint("TOPLEFT", 98 + (i - 1) * 57, -374)
         settingsFrame.thresholdButtons[i] = btn
     end
 
@@ -3311,7 +3407,7 @@ local function CreateSettings()
     settingsFrame.updateMasterLooter()
 
     local function toggleSetting(field, updater, label, y, isOn, tooltip, flip, detail)
-        local toggle = EML.CreateToggle(settingsFrame)
+        local toggle = EML.CreateToggle(content)
         settingsFrame[field] = toggle
         toggle:SetPoint("TOPLEFT", 342, y)
         local function update()
@@ -3331,9 +3427,9 @@ local function CreateSettings()
         end, detail)
     end
 
-    simpleToggle("confirmAwardsButton", "updateConfirmButton", "Confirm awards", -140,
+    simpleToggle("confirmAwardsButton", "updateConfirmButton", "Confirm awards", -92,
         "confirmAwards", "Toggle confirmation before GIVE, BANK, or DE", nil, "Ask before Give, Bank or Disenchant")
-    toggleSetting("plusEnabledButton", "updatePlusButton", "MS > OS +1", -232,
+    toggleSetting("plusEnabledButton", "updatePlusButton", "MS > OS +1", -278,
         function() return EZMasterLootDB.plusEnabled end, "Toggle MS>OS+1 tracking and priority", function()
             if #trackedRolls > 0 or next(pendingAwards)
                 or (mainFrame and mainFrame.awardConfirmation and mainFrame.awardConfirmation:IsShown()) then
@@ -3344,9 +3440,9 @@ local function CreateSettings()
             confirmClearPlus = false
             if mainFrame then EML.Refresh() end
         end, "Track priority for main spec wins")
-    settingsLabel("Window size", -378)
+    settingsLabel("Window size", -474)
     local windowSize
-    windowSize, settingsFrame.sizeMinus, settingsFrame.sizePlus = stepper(-378, "windowScale", "%",
+    windowSize, settingsFrame.sizeMinus, settingsFrame.sizePlus = stepper(-474, "windowScale", "%",
         function(value)
             return value and value >= MIN_WINDOW_SCALE * 100 and value <= MAX_WINDOW_SCALE * 100
         end,
@@ -3357,35 +3453,36 @@ local function CreateSettings()
             write = function(value) EML.SetWindowScale(value / 100) end,
         })
 
-    simpleToggle("showOnLootButton", "updateShowOnLootButton", "Open when looting", -406,
+    simpleToggle("showOnLootButton", "updateShowOnLootButton", "Open when looting", -126,
         "showOnLoot", "Automatically show the addon window when master loot opens")
-    simpleToggle("showOnMenuRollButton", "updateShowOnMenuRollButton", "Open when rolling", -434,
+    simpleToggle("showOnMenuRollButton", "updateShowOnMenuRollButton", "Open when rolling", -154,
         "showOnMenuRoll", "Show the addon window when starting a roll from the default loot menu")
-    toggleSetting("keepOpenButton", "updateKeepOpenButton", "Close after looting", -462,
+    toggleSetting("keepOpenButton", "updateKeepOpenButton", "Close after looting", -182,
         function() return not EZMasterLootDB.keepOpenAfterLoot end, "Close the addon window when looting ends",
         function() EZMasterLootDB.keepOpenAfterLoot = not EZMasterLootDB.keepOpenAfterLoot end)
-    simpleToggle("activeRollBarButton", "updateActiveRollBarButton", "Minibar", -490,
+
+    simpleToggle("sharingButton", "updateSharingButton", "Sharing", -408, "sharing",
+        "Share your loot data when you are loot master, and see the loot master's when you aren't",
+        function() if mainFrame then EML.Refresh() end end, "With other EZMasterLoot users")
+
+    simpleToggle("activeRollBarButton", "updateActiveRollBarButton", "Minibar", -504,
         "showActiveRollBar", "Show the movable active-roll bar", function() EML.UpdateActiveRollBar() end)
 
-    settingsLabel("Minibar fade after", -518)
+    settingsLabel("Minibar fade after", -532)
     local minibarSeconds
-    minibarSeconds, settingsFrame.minibarMinus, settingsFrame.minibarPlus = stepper(-518, "minibarSeconds", "s",
+    minibarSeconds, settingsFrame.minibarMinus, settingsFrame.minibarPlus = stepper(-532, "minibarSeconds", "s",
         EML.ValidMinibarSeconds, "Minibar fade delay must be a whole number between 1 and 60 seconds.", 60,
         "Finished cards fade one second sooner", "Finished cards stay one second longer")
 
-    settingsLabel("Recent loot shown", -546)
+    settingsLabel("Recent loot shown", -562)
     local recentLimit
-    recentLimit, settingsFrame.recentMinus, settingsFrame.recentPlus = stepper(-546,  "recentLootLimit", nil,
+    recentLimit, settingsFrame.recentMinus, settingsFrame.recentPlus = stepper(-562,  "recentLootLimit", nil,
         ValidRecentLootLimit, "Recent loot listings must be a whole number between 1 and 200.", 200,
         "Show one fewer recent award", "Show one more recent award",
         function() if mainFrame then EML.Refresh() end end)
 
-    simpleToggle("syncViewButton", "updateSyncViewButton", "Follow loot master", -574,
-        "syncView", "Show the loot master's rolls when someone else is loot master",
-        function() if mainFrame then EML.Refresh() end end)
-
     local saveHelp = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    saveHelp:SetPoint("TOP", 0, -612)
+    saveHelp:SetPoint("BOTTOM", 0, 13)
     saveHelp:SetText("Changes save automatically")
 
     settingsFrame.bankEdit = bank
@@ -3422,9 +3519,10 @@ function EML.ToggleSettings()
     settingsFrame.updateShowOnMenuRollButton()
     settingsFrame.updateKeepOpenButton()
     settingsFrame.updateActiveRollBarButton()
-    settingsFrame.updateSyncViewButton()
+    settingsFrame.updateSharingButton()
     settingsFrame.updatePlusButton()
     settingsFrame.updateMasterLooter()
+    settingsFrame.scroll:SetVerticalScroll(0)
     settingsFrame:Show()
 end
 
@@ -3761,6 +3859,74 @@ local function AddHistorySectionHeader(text, y)
     local label = AddLabel(rowsFrame, "|cff8c94a6" .. text .. "|r", y, "GameFontHighlightSmall")
     label:ClearAllPoints()
     label:SetPoint("TOPLEFT", 4, y)
+    return label
+end
+
+-- A thin line beside the heading while a viewer is still receiving history.
+local function AddHistoryLoadingBar(label, y)
+    local received, total = EML.Sync.HistoryProgress()
+    local now = GetTime()
+    if received < total then
+        EML.raid.loading, EML.raid.loadedAt = true, nil
+    elseif EML.raid.loading then
+        EML.raid.loading, EML.raid.loadedAt = nil, now
+    end
+    if total == 0 or (not EML.raid.loading and now - (EML.raid.loadedAt or -1) >= 0.6) then return end
+    local bar = AcquireRow("historyLoading", function()
+        local frame = CreateFrame("Frame", nil, rowsFrame)
+        frame.track = frame:CreateTexture(nil, "BACKGROUND")
+        frame.track:SetAllPoints()
+        frame.track:SetColorTexture(0.165, 0.18, 0.215, 1)
+        frame.fill = frame:CreateTexture(nil, "ARTWORK")
+        frame.fill:SetPoint("LEFT")
+        frame.fill:SetHeight(2)
+        frame.fill:SetColorTexture(0.86, 0.65, 0.32, 1)
+        local function Spark(width, height, alpha)
+            local spark = frame:CreateTexture(nil, "OVERLAY")
+            spark:SetTexture("Interface\\CastingBar\\UI-CastingBar-Spark")
+            spark:SetBlendMode("ADD")
+            spark:SetVertexColor(1, 0.78, 0.30, alpha)
+            spark:SetSize(width, height)
+            return spark
+        end
+        frame.glow = Spark(20, 16, 1)
+        frame.pulse = frame.glow:CreateAnimationGroup()
+        frame.pulse:SetLooping("BOUNCE")
+        local pulse = frame.pulse:CreateAnimation("Alpha")
+        pulse:SetFromAlpha(1)
+        pulse:SetToAlpha(0.35)
+        pulse:SetDuration(0.7)
+        frame.shimmer = Spark(24, 8, 0.6)
+        frame.sweep = frame.shimmer:CreateAnimationGroup()
+        frame.sweep:SetLooping("REPEAT")
+        frame.move = frame.sweep:CreateAnimation("Translation")
+        frame.move:SetDuration(1.2)
+        frame.fade = EML.CreateFade(frame, 1, 0, 0.6)
+        frame.fade:SetScript("OnFinished", function() frame:Hide() end)
+        return frame
+    end)
+    local left = 4 + label:GetStringWidth() + 10
+    local width = 325 - left
+    local filled = math.max(1, width * math.min(1, received / total))
+    bar:SetSize(width, 2)
+    bar:SetPoint("TOPLEFT", left, y - 5)
+    bar.fill:SetWidth(filled)
+    bar.glow:ClearAllPoints()
+    bar.glow:SetPoint("CENTER", bar, "LEFT", filled, 0)
+    if not bar.pulse:IsPlaying() then bar.pulse:Play() end
+    if bar.filled ~= filled then
+        bar.filled = filled
+        bar.sweep:Stop()
+        bar.shimmer:ClearAllPoints()
+        bar.shimmer:SetPoint("CENTER", bar, "LEFT", 0, 0)
+        bar.move:SetOffset(filled, 0)
+    end
+    if not bar.sweep:IsPlaying() then bar.sweep:Play() end
+    if EML.raid.loading then
+        bar.fade:Stop()
+    elseif not bar.fade:IsPlaying() then
+        bar.fade:Play()
+    end
 end
 
 local function AddRecentHistory(y, history, playerClasses, itemSearch)
@@ -3869,11 +4035,13 @@ local function AddRecentHistory(y, history, playerClasses, itemSearch)
     divider:SetSize(329, 1)
     divider:SetColorTexture(0.165, 0.18, 0.215, 1)
     y = y - 14
-    AddHistorySectionHeader(itemSearch and "BY ITEM" or "BY PLAYER", y)
+    local heading = AddHistorySectionHeader(itemSearch and "BY ITEM" or "BY PLAYER", y)
+    if EML.raid.readOnly then AddHistoryLoadingBar(heading, y) end
     return y - 22
 end
 
 local function HistoryRollError(snapshot)
+    if snapshot == "loading" then return "Loading roll details..." end
     if snapshot == nil then
         return "No roll history was saved for this award."
     end
@@ -4323,13 +4491,12 @@ local function AddHistoryItems(items, y, classes, playerClass, itemSearch)
                 end)
                 detail:SetScript("OnEnter", function(self)
                     if EML.raid.readOnly then
-                        ShowHistoryItemTooltip(self, tostring(selectedEntry.item), "Roll details are not shared yet.")
-                    else
-                        ShowHistoryRollTooltip(self, selectedEntry, classes)
+                        selectedEntry.rollHistory = EML.Sync.RollHistory(selectedEntry.id)
+                        if selectedEntry.rollHistory == "loading" then EML.Sync.RequestRolls(selectedEntry.id) end
                     end
+                    ShowHistoryRollTooltip(self, selectedEntry, classes)
                 end)
                 detail:SetScript("OnLeave", function(self)
-                    GameTooltip:Hide()
                     local tooltip = mainFrame.historyRollTooltip
                     if tooltip and tooltip.owner == self then
                         tooltip:Hide()
@@ -5712,8 +5879,27 @@ function EML.SyncSnapshot(now)
 
     -- Standings and rules come after the live records, so rolls are always sent first.
     local state, raid = EML.SyncRaid()
+    -- History is numbered and picked first, because viewers are told how many entries to expect.
+    local shared = {}
+    if state ~= "none" then
+        local source = state == "raid" and raid.history or EZMasterLootDB.history
+        -- Numbered oldest first, so a higher number is always a newer award.
+        for i = #source, 1, -1 do
+            if not EML.historyIDs[source[i]] then
+                EML.lastHistoryID = EML.lastHistoryID + 1
+                EML.historyIDs[source[i]] = EML.lastHistoryID
+            end
+        end
+        for _, entry in ipairs(source) do
+            -- Outside a raid record, only tonight's awards (or the simulated ones in test mode) are shared.
+            if state == "raid" or (state == "test" and entry.simulated)
+                or (state == "global" and not entry.simulated and entry.at and time() - entry.at < 43200) then
+                shared[#shared + 1] = entry
+            end
+        end
+    end
     add("M", {state, raid and raid.name or "", raid and raid.started or "", raid and raid.label or "",
-        EZMasterLootDB.plusEnabled and 1 or 0, raid and raid.id or ""})
+        EZMasterLootDB.plusEnabled and 1 or 0, raid and raid.id or "", #shared})
     if state ~= "none" and EZMasterLootDB.plusEnabled then
         local players = state == "test" and EML.raid.Players() or raid and raid.plusPlayers
             or EZMasterLootDB.plusPlayers
@@ -5737,29 +5923,46 @@ function EML.SyncSnapshot(now)
 
     -- History is the largest part, so it goes last, newest award first.
     if state ~= "none" then
-        local source = state == "raid" and raid.history or EZMasterLootDB.history
-        -- Numbered oldest first, so a higher number is always a newer award.
-        for i = #source, 1, -1 do
-            if not EML.historyIDs[source[i]] then
-                EML.lastHistoryID = EML.lastHistoryID + 1
-                EML.historyIDs[source[i]] = EML.lastHistoryID
+        -- Roll details somebody asked for go ahead of the rest of the history.
+        for _, id in ipairs(EML.rollRequests) do
+            for _, entry in ipairs(shared) do
+                if EML.historyIDs[entry] == id then
+                    local snapshot = type(entry.rollHistory) == "table" and entry.rollHistory
+                    local rolls = snapshot and type(snapshot.entries) == "table" and snapshot.entries
+                    add("Q" .. id, {rolls and #rolls or -1, snapshot and snapshot.finished and 1 or 0,
+                        snapshot and snapshot.plusEnabled == false and 0 or 1,
+                        snapshot and snapshot.trackingInterrupted and 1 or 0})
+                    for index, roll in ipairs(rolls or {}) do
+                        add("X" .. id .. ":" .. index, {roll.name or "Unknown", roll.value or "", roll.kind or "",
+                            roll.plus or "", roll.class or ""})
+                    end
+                end
             end
         end
-        for _, entry in ipairs(source) do
-            -- Outside a raid record, only tonight's awards (or the simulated ones in test mode) are shared.
-            if state == "raid" or (state == "test" and entry.simulated)
-                or (state == "global" and not entry.simulated and entry.at and time() - entry.at < 43200) then
-                local item = tostring(entry.item or "Unknown item")
-                if #item > 130 then item = item:match("%[.-%]") or item:sub(1, 130) end
-                add("H" .. EML.historyIDs[entry], {item, entry.recipient or "Unknown", entry.class or "",
-                    entry.method or "Unknown", entry.roll or "", entry.time or "", entry.simulated and 1 or 0})
-            end
+        for _, entry in ipairs(shared) do
+            local item = tostring(entry.item or "Unknown item")
+            if #item > 130 then item = item:match("%[.-%]") or item:sub(1, 130) end
+            add("H" .. EML.historyIDs[entry], {item, entry.recipient or "Unknown", entry.class or "",
+                entry.method or "Unknown", entry.roll or "", entry.time or "", entry.simulated and 1 or 0})
         end
     end
     return records
 end
 
 EML.historyIDs, EML.lastHistoryID = setmetatable({}, {__mode = "k"}), 0
+EML.rollRequests = {}
+
+-- Only the last few awards that viewers hovered keep their roll details shared.
+function EML.ShareRolls(id)
+    for index, requested in ipairs(EML.rollRequests) do
+        if requested == id then
+            table.remove(EML.rollRequests, index)
+            break
+        end
+    end
+    table.insert(EML.rollRequests, id)
+    if #EML.rollRequests > 8 then table.remove(EML.rollRequests, 1) end
+end
 
 -- The raid viewers are shown: the active one, or the last one after stepping outside it.
 function EML.SyncRaid()
@@ -5798,7 +6001,7 @@ function EML.RenderMirrorStandings(y, classes)
     elseif info.state == "none" then
         title, detail = "Standings", "No raid record selected"
     end
-    EML.raid.StandingsHeader(false, {name = title, detail = detail .. "  |  read only"})
+    EML.raid.StandingsHeader(false, {name = title, detail = detail})
     y = AddMirrorStatus(y)
     if info.state == "none" then
         AddHint("The loot master has not chosen a raid record.", y)
@@ -5827,7 +6030,7 @@ function EML.RenderMirrorHistory(y, classes)
     EML.raid.readOnly = true
     local leader = CleanName(EML.Sync.Leader())
     AddLabel(rowsFrame, "Viewing " .. ColorPlayerName(leader, PlusClass(classes, leader))
-        .. "'s history  |cff9ba1adread only|r", y, "GameFontHighlight")
+        .. "'s history", y, "GameFontHighlight")
     y = AddMirrorStatus(y - 22)
     local info = EML.Sync.Standings()
     if not info or info.state == "none" then
@@ -5850,7 +6053,7 @@ end
 function EML.RenderMirrorRules(y)
     local leader = CleanName(EML.Sync.Leader())
     AddLabel(rowsFrame, "Viewing " .. ColorPlayerName(leader, PlusClass(RosterClasses(), leader))
-        .. "'s rules  |cff9ba1adread only|r", y, "GameFontHighlight")
+        .. "'s rules", y, "GameFontHighlight")
     y = AddMirrorStatus(y - 24)
     for _, field in ipairs({{"lootRules", "Loot rules"}, {"discordLink", "Discord"}}) do
         local key = field[1]
@@ -5882,7 +6085,20 @@ function EML.MirrorActiveRoll()
 end
 
 local function RedrawMirror()
-    if mainFrame and mainFrame:IsShown() then EML.Refresh() else EML.UpdateActiveRollBar() end
+    if not (mainFrame and mainFrame:IsShown()) then return EML.UpdateActiveRollBar() end
+    local tooltip = mainFrame.historyRollTooltip
+    local offset = tooltip and tooltip:IsShown() and tooltip.scroll:GetVerticalScroll()
+    EML.Refresh()
+    -- Redrawing closes the roll tooltip, so reopen it for the award still under the mouse.
+    if not (EML.raid.readOnly and mainFrame.scroll:IsMouseOver()) then return end
+    for index = 1, rowsFrame.used.historyDetail or 0 do
+        local row = rowsFrame.pool.historyDetail[index]
+        if row:IsMouseOver() then
+            row:GetScript("OnEnter")(row)
+            if offset then mainFrame.historyRollTooltip.scroll:SetVerticalScroll(offset) end
+            return
+        end
+    end
 end
 
 function EML.SyncChanged()
@@ -5940,7 +6156,7 @@ end
 function EML.RenderMirror(y, classes)
     local leader = CleanName(EML.Sync.Leader())
     AddLabel(rowsFrame, "Viewing " .. ColorPlayerName(leader, PlusClass(classes, leader))
-        .. "'s loot  |cff9ba1adread only|r", y, "GameFontHighlight")
+        .. "'s loot", y, "GameFontHighlight")
     y = y - 24
     local age = EML.Sync.Age()
     if age >= EML.Sync.STALE_SECONDS then
