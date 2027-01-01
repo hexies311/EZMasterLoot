@@ -102,6 +102,15 @@ do
         "re-enabling the bar did not display the running test roll")
     assert(bar.row.icon.texture == "Interface\\Icons\\INV_Sword_39" and bar.row.progress.width == 200,
         "active Minibar did not show the item icon and full countdown")
+    bar.row.scripts.OnEnter(bar.row)
+    assert(GameTooltip.shown
+        and (GameTooltip.link or GameTooltip.label):find("Thunderfury", 1, true),
+        "hovering the Minibar card did not show its item")
+    bar.row.scripts.OnLeave(bar.row)
+    assert(not GameTooltip.shown, "leaving the Minibar card left the item tooltip open")
+    bar.row.scripts.OnEnter(bar.row)
+    bar.row.scripts.OnHide(bar.row)
+    assert(not GameTooltip.shown, "a hidden Minibar card left the item tooltip open")
     assert(bar.row.slideIn.playCount == 1, "new active item did not slide in")
     window:Hide()
     clock = oldClock + 0.5

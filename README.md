@@ -67,6 +67,7 @@ History and standings update even while the main window is closed.
 A small bar shown while the main window is closed. It is on by default.
 
 - **Shows:** the item, countdown and current leader. Winners stay for 5 seconds (1–60 in **Minibar fade after**), and a checkmark means awarded.
+- **Item details:** hover over a card to see the item's tooltip.
 - **Shortcuts:** announce loot rules, announce Discord, open Settings or expand to the full window.
 - **Move and resize:** drag the header or the bottom-right grip. Both are saved.
 - **Switch views:** the arrow buttons swap between the Minibar and the main window. Rolls keep tracking either way.

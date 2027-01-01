@@ -1554,9 +1554,37 @@ function EML.CreateMinibarCard(row)
     row.item:SetPoint("TOPLEFT", 42, -6)
     row.item:SetJustifyH("LEFT")
     row.item:SetWordWrap(false)
+    row:EnableMouse(true)
+    row:SetScript("OnEnter", function(self)
+        self.hovered = true
+        EML.ShowMinibarTooltip(self)
+    end)
+    local function leave(self)
+        if not self.hovered then return end
+        self.hovered = false
+        GameTooltip:Hide()
+    end
+    row:SetScript("OnLeave", leave)
+    row:SetScript("OnHide", leave)
+end
+
+function EML.ShowMinibarTooltip(row)
+    if not row.link then return end
+    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+    if row.link:find("|Hitem:", 1, true) and GameTooltip.SetHyperlink then
+        GameTooltip:SetHyperlink(row.link)
+    else
+        GameTooltip:SetText(row.link)
+    end
+    GameTooltip:Show()
 end
 
 function EML.StyleMinibarCard(row, item, awarded)
+    -- A card can take on another item while the pointer is still over it.
+    if row.link ~= item then
+        row.link = item
+        if row.hovered then EML.ShowMinibarTooltip(row) end
+    end
     local red, green, blue = ItemAccent(item)
     row.stripe:SetColorTexture(red, green, blue, 1)
     row.iconBorder:SetColorTexture(red, green, blue, 1)
