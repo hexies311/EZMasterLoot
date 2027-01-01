@@ -1,4 +1,4 @@
-# EZMasterLoot 0.4.0 <sub><sup>A Master Loot helper for World of Warcraft: Forever</sup></sub>
+<h1><img align="right" src="screenshots/tagline.svg" alt="A Master Loot helper for World of Warcraft: Forever" width="360">EZMasterLoot 0.4.0</h1>
 
 <img src="screenshots/logo.png" alt="EZMasterLoot goblin logo" width="240">
 
