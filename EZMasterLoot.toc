@@ -2,7 +2,7 @@
 ## Title: EZMasterLoot
 ## Notes: Master loot roll tracking and distribution for WoW Forever.
 ## Author: hexies311
-## Version: 0.4.0
+## Version: 0.4.1
 ## SavedVariables: EZMasterLootDB
 ## OptionalDeps: EllesmereUI
 
