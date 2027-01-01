@@ -13,6 +13,7 @@ Core.lua
 Raid.lua
 Awards.lua
 Minibar.lua
+ActiveRollBar.lua
 RollResults.lua
 Window.lua
 LootMaster.lua
