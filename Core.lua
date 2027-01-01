@@ -321,3 +321,4 @@ S.RosterClasses, S.PlayerClass, S.SetClassTextColor = RosterClasses, PlayerClass
 S.ColorPlayerName, S.ChatChannel, S.SendAnnouncement = ColorPlayerName, ChatChannel, SendAnnouncement
 S.IsMasterLooter, S.GetCandidates = IsMasterLooter, GetCandidates
 S.ValidRollSeconds, S.ValidRecentLootLimit = ValidRollSeconds, ValidRecentLootLimit
+S.FullPlayerKey = FullPlayerKey
