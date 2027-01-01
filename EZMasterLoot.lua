@@ -3280,14 +3280,14 @@ local function CreateSettings()
         local input = settingsField(label, 188, y, 194)
         input.placeholder = input:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         input.placeholder:SetPoint("LEFT", 8, 0)
-        input.placeholder:SetText("Choose a name")
+        input.placeholder:SetText("Choose a Name")
         autoSave(input, function()
             EZMasterLootDB[key] = input:GetText()
             if mainFrame then EML.Refresh() end
         end, function() input:SetText(EZMasterLootDB[key] or "") end)
         return input
     end
-    local bank = characterField("Bank character", "bankCharacter", -28)
+    local bank = characterField("Bank Character", "bankCharacter", -28)
     local de = characterField("Disenchanter", "disenchanterCharacter", -58)
     local function updateCharacterColors()
         local classes = RosterClasses()
@@ -3300,7 +3300,7 @@ local function CreateSettings()
     de:SetScript("OnTextChanged", updateCharacterColors)
     settingsFrame.updateCharacterColors = updateCharacterColors
 
-    settingsLabel("Roll timer", -246)
+    settingsLabel("Roll Timer", -246)
     -- The minus, value and plus read as one segmented control.
     local function stepper(y, key, unitText, isValid, invalid, maximum, lessTip, moreTip, changed, options)
         options = options or {}
@@ -3362,7 +3362,7 @@ local function CreateSettings()
         ValidRollSeconds, "Roll timer must be a whole number between 1 and 2147483647 seconds.", 2147483647,
         "One second less", "One second more")
 
-    settingsLabel("Master looter", -342)
+    settingsLabel("Master Looter", -342)
     local masterButton = CreateActionButton(content)
     settingsFrame.masterLooterButton = masterButton
     masterButton:SetPoint("TOPLEFT", 188, -342)
@@ -3458,8 +3458,8 @@ local function CreateSettings()
         end, detail)
     end
 
-    simpleToggle("confirmAwardsButton", "updateConfirmButton", "Confirm awards", -92,
-        "confirmAwards", "Toggle confirmation before GIVE, BANK, or DE", nil, "Ask before Give, Bank or Disenchant")
+    simpleToggle("confirmAwardsButton", "updateConfirmButton", "Confirm Awards", -92,
+        "confirmAwards", "Toggle confirmation before GIVE, BANK, or DE", nil, "Ask Before Give, Bank or Disenchant")
     toggleSetting("plusEnabledButton", "updatePlusButton", "MS > OS +1", -278,
         function() return EZMasterLootDB.plusEnabled end, "Toggle MS>OS+1 tracking and priority", function()
             if #trackedRolls > 0 or next(pendingAwards)
@@ -3470,8 +3470,8 @@ local function CreateSettings()
             EZMasterLootDB.plusEnabled = not EZMasterLootDB.plusEnabled
             confirmClearPlus = false
             if mainFrame then EML.Refresh() end
-        end, "Track priority for main spec wins")
-    settingsLabel("Window size", -474)
+        end, "Track Priority for Main Spec Wins")
+    settingsLabel("Window Size", -474)
     local windowSize
     windowSize, settingsFrame.sizeMinus, settingsFrame.sizePlus = stepper(-474, "windowScale", "%",
         function(value)
@@ -3484,28 +3484,28 @@ local function CreateSettings()
             write = function(value) EML.SetWindowScale(value / 100) end,
         })
 
-    simpleToggle("showOnLootButton", "updateShowOnLootButton", "Open when looting", -126,
+    simpleToggle("showOnLootButton", "updateShowOnLootButton", "Open When Looting", -126,
         "showOnLoot", "Automatically show the addon window when master loot opens")
-    simpleToggle("showOnMenuRollButton", "updateShowOnMenuRollButton", "Open when rolling", -154,
+    simpleToggle("showOnMenuRollButton", "updateShowOnMenuRollButton", "Open When Rolling", -154,
         "showOnMenuRoll", "Show the addon window when starting a roll from the default loot menu")
-    toggleSetting("keepOpenButton", "updateKeepOpenButton", "Close after looting", -182,
+    toggleSetting("keepOpenButton", "updateKeepOpenButton", "Close After Looting", -182,
         function() return not EZMasterLootDB.keepOpenAfterLoot end, "Close the addon window when looting ends",
         function() EZMasterLootDB.keepOpenAfterLoot = not EZMasterLootDB.keepOpenAfterLoot end)
 
     simpleToggle("sharingButton", "updateSharingButton", "Sharing", -408, "sharing",
         "Share your loot data when you are loot master, and see the loot master's when you aren't",
-        function() if mainFrame then EML.Refresh() end end, "With other EZMasterLoot users")
+        function() if mainFrame then EML.Refresh() end end, "With Other EZMasterLoot Users")
 
     simpleToggle("activeRollBarButton", "updateActiveRollBarButton", "Minibar", -504,
         "showActiveRollBar", "Show the movable active-roll bar", function() EML.UpdateActiveRollBar() end)
 
-    settingsLabel("Minibar fade after", -532)
+    settingsLabel("Minibar Fade After", -532)
     local minibarSeconds
     minibarSeconds, settingsFrame.minibarMinus, settingsFrame.minibarPlus = stepper(-532, "minibarSeconds", "s",
         EML.ValidMinibarSeconds, "Minibar fade delay must be a whole number between 1 and 60 seconds.", 60,
         "Finished cards fade one second sooner", "Finished cards stay one second longer")
 
-    settingsLabel("Recent loot shown", -562)
+    settingsLabel("Recent Loot Shown", -562)
     local recentLimit
     recentLimit, settingsFrame.recentMinus, settingsFrame.recentPlus = stepper(-562,  "recentLootLimit", nil,
         ValidRecentLootLimit, "Recent loot listings must be a whole number between 1 and 200.", 200,
@@ -3514,7 +3514,7 @@ local function CreateSettings()
 
     local saveHelp = settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     saveHelp:SetPoint("BOTTOM", 0, 13)
-    saveHelp:SetText("Changes save automatically")
+    saveHelp:SetText("Changes Save Automatically")
 
     settingsFrame.bankEdit = bank
     settingsFrame.deEdit = de

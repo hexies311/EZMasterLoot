@@ -29,7 +29,7 @@
 | **Blizzard loot window + Minibar** | Roll and assign from Blizzard's loot window and watch the result on a small bar | Keeping the screen clear |
 
 To use the compact workflow:
-1. In Settings, turn on **Minibar** and turn off **Open when looting** and **Open when rolling**.
+1. In Settings, turn on **Minibar** and turn off **Open When Looting** and **Open When Rolling**.
 2. Click an item in Blizzard's loot window and choose **ROLL**.
 3. Watch the Minibar for the leader and result.
 4. Award with **Assign Loot**, **BANK** or **DE**.
@@ -66,7 +66,7 @@ History and standings update even while the main window is closed.
 #### Minibar
 A small bar shown while the main window is closed. It is on by default.
 
-- **Shows:** the item, countdown and current leader. Winners stay for 5 seconds (1–60 in **Minibar fade after**), and a checkmark means awarded.
+- **Shows:** the item, countdown and current leader. Winners stay for 5 seconds (1–60 in **Minibar Fade After**), and a checkmark means awarded.
 - **Item details:** hover over a card to see the item's tooltip.
 - **Shortcuts:** announce loot rules, announce Discord, open Settings or expand to the full window.
 - **Move and resize:** drag the header or the bottom-right grip. Both are saved.
@@ -226,7 +226,7 @@ Left-click the minimap button to open EZMasterLoot. Right-click it to switch bet
 - Test counts are temporary and never mix with saved ones.
 - The demo needs **Minibar** on and no tracked rolls. It sends no chat and saves nothing.
 
-**Window size:** drag the bottom-right corner to change the height, or use **Window size** in Settings (65–150%). Size and position are remembered.
+**Window size:** drag the bottom-right corner to change the height, or use **Window Size** in Settings (65–150%). Size and position are remembered.
 
 ## Using EZMasterLoot
 
@@ -250,7 +250,7 @@ Left-click the minimap button to open EZMasterLoot. Right-click it to switch bet
 - Click **Roll MS / OS** again to restart, as long as no copy has been handed out.
 
 **Awarding**
-- GIVE, BANK and DE ask you to confirm. Turn off **Confirm awards** for one-click awards. This doesn't affect Blizzard's **Assign Loot**.
+- GIVE, BANK and DE ask you to confirm. Turn off **Confirm Awards** for one-click awards. This doesn't affect Blizzard's **Assign Loot**.
 - Identical drops from the same corpse can share one roll. Winners show **WON**, and you give the next copy to someone else.
 - **Assign Loot** counts toward a matching roll. Only MS rollers get +1. It can't stop you picking a previous winner, but you'll get a warning.
 - An untracked BANK or DE shows **Award requested** on the Minibar until you verify it in game.

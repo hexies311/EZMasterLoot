@@ -174,19 +174,19 @@ do
     end
     -- Rows with a description raise their label to make room for it.
     local rows = {
-        {"Bank character", settings.bankEdit},
+        {"Bank Character", settings.bankEdit},
         {"Disenchanter", settings.deEdit},
-        {"Confirm awards", settings.confirmAwardsButton, 0},
-        {"Roll timer", settings.durationPlus},
+        {"Confirm Awards", settings.confirmAwardsButton, 0},
+        {"Roll Timer", settings.durationPlus},
         {"MS > OS +1", settings.plusEnabledButton, 0},
-        {"Master looter", settings.masterLooterButton},
-        {"Window size", settings.sizePlus},
-        {"Open when looting", settings.showOnLootButton},
-        {"Open when rolling", settings.showOnMenuRollButton},
-        {"Close after looting", settings.keepOpenButton},
+        {"Master Looter", settings.masterLooterButton},
+        {"Window Size", settings.sizePlus},
+        {"Open When Looting", settings.showOnLootButton},
+        {"Open When Rolling", settings.showOnMenuRollButton},
+        {"Close After Looting", settings.keepOpenButton},
         {"Minibar", settings.activeRollBarButton},
-        {"Minibar fade after", settings.minibarPlus},
-        {"Recent loot shown", settings.recentPlus},
+        {"Minibar Fade After", settings.minibarPlus},
+        {"Recent Loot Shown", settings.recentPlus},
         {"Sharing", settings.sharingButton, 0},
     }
     for _, row in ipairs(rows) do
@@ -198,7 +198,7 @@ do
     end
     assert(settingsText("Threshold").point[2] + settingsText("Threshold"):GetStringWidth()
         < settings.thresholdButtons[1].point[2], "the threshold label overlaps its control")
-    assert(visibleText("Changes save automatically").parent == settings and not settings.saveButton,
+    assert(visibleText("Changes Save Automatically").parent == settings and not settings.saveButton,
         "settings still ask the user to save")
 end
 do
