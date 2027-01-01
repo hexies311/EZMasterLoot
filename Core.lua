@@ -320,3 +320,4 @@ S.CleanName, S.SameName, S.IsReadable, S.ItemAccent = CleanName, SameName, IsRea
 S.RosterClasses, S.PlayerClass, S.SetClassTextColor = RosterClasses, PlayerClass, SetClassTextColor
 S.ColorPlayerName, S.ChatChannel, S.SendAnnouncement = ColorPlayerName, ChatChannel, SendAnnouncement
 S.IsMasterLooter, S.GetCandidates = IsMasterLooter, GetCandidates
+S.ValidRollSeconds, S.ValidRecentLootLimit = ValidRollSeconds, ValidRecentLootLimit
