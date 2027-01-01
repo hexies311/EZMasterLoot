@@ -23,9 +23,8 @@ do
 end
 assert(not window.template, "stock frame trim is still present")
 assert(window.title.point[2] >= 10 and window.title.point[3] <= -10, "title is not inset")
-assert(#window.borders == 4, "window border is incomplete")
-assert(window.shellBorder.sliceMargins and window.shellBackground.sliceMargins
-    and window.borders[1].alpha == 0, "square edges still cover the rounded background")
+assert(window.shellBorder.sliceMargins and window.shellBackground.sliceMargins,
+    "window background or border is not rounded")
 assert(window.shadow.vertexColor[1] == 0 and window.shadow.vertexColor[2] == 0
     and window.shadow.vertexColor[3] == 0, "white shadow artwork was not tinted black")
 for _, button in ipairs({window.lootTab, window.historyTab, window.plusTab, window.rulesTab}) do

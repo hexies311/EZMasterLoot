@@ -243,8 +243,8 @@ do
     settings.confirmAwardsButton.scripts.OnClick()
     assert(EZMasterLootDB.confirmAwards == false and settings.confirmAwardsButton.text.label == "OFF",
         "award confirmations could not be disabled")
-    assert(not settings.template and settings.shellBackground.shown and #settings.borders == 4
-        and settings.header.color[1] == window.header.color[1],
+    assert(not settings.template and settings.shellBackground.shown
+        and settings.shellBorder.sliceMargins,
         "settings shell does not match the main window")
     assert(not settings.bankEdit.template and not settings.deEdit.template
         and settings.bankEdit.mouseEnabled and settings.deEdit.mouseEnabled

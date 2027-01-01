@@ -32,11 +32,8 @@ EZMasterLootDB.plusPlayers = {
     challenger = {name = "Challenger", count = 0},
     fresh = {name = "Fresh", count = 1},
 }
-local skin = {Shell = function(frame, opts)
+local skin = {Shell = function(_, opts)
         assert(opts.noBorder and opts.noTopBar, "skin added overlapping window trim")
-        frame.header:SetAlpha(0)
-        frame.accent:SetAlpha(0)
-        for _, border in ipairs(frame.borders) do border:SetAlpha(0) end
     end,
     Panel = function() end,
     Button = function(button)
