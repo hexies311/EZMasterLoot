@@ -149,8 +149,167 @@ function EML.SetWindowScale(scale)
     end
 end
 
-local function CreateSettings()
-    if S.settingsFrame then return end
+-- The scrolling area of the window and its edit boxes, set while the window is built.
+local content
+local inputs = {}
+
+local function SettingsSection(label, y, cardHeight)
+    local title = content:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    title:SetPoint("TOPLEFT", 18, y)
+    title:SetTextColor(1, 0.78, 0.43)
+    title:SetText(label)
+    EML.CreateCard(content, 10, y - 16, 380, cardHeight)
+end
+
+local function SettingsLabel(label, y, detail)
+    local title = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    title:SetPoint("TOPLEFT", 18, detail and y or y - 6)
+    title:SetText(label)
+    if detail then
+        local sub = content:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        sub:SetPoint("TOPLEFT", 18, y - 13)
+        sub:SetText(detail)
+    end
+    return title
+end
+
+local function StyleInput(input)
+    input:SetFontObject("GameFontHighlight")
+    input:SetTextInsets(8, 8, 0, 0)
+    input:SetAutoFocus(false)
+    input:EnableMouse(true)
+    input.border = input:CreateTexture(nil, "BACKGROUND")
+    input.border:SetAllPoints()
+    EML.RoundTexture(input.border)
+    input.border:SetColorTexture(0.055, 0.06, 0.075, 1)
+    local background = input:CreateTexture(nil, "BACKGROUND", nil, 1)
+    background:SetPoint("TOPLEFT", 1, -1)
+    background:SetPoint("BOTTOMRIGHT", -1, 1)
+    EML.RoundTexture(background)
+    background:SetColorTexture(0.055, 0.06, 0.075, 1)
+    input:SetScript("OnEditFocusGained", function(self)
+        self.border:SetColorTexture(0.72, 0.52, 0.25, 1)
+    end)
+    inputs[#inputs + 1] = input
+end
+
+-- Every field saves itself: on focus loss or Enter, while Escape discards the edit.
+local function AutoSave(input, commit, restore)
+    input:SetScript("OnEditFocusLost", function(self)
+        self.border:SetColorTexture(0.055, 0.06, 0.075, 1)
+        commit()
+    end)
+    input:SetScript("OnEnterPressed", function(self)
+        commit()
+        self:ClearFocus()
+    end)
+    input:SetScript("OnEscapePressed", function(self)
+        restore()
+        self:ClearFocus()
+    end)
+end
+
+local function SettingsField(label, x, y, width)
+    if label then SettingsLabel(label, y) end
+    local input = CreateFrame("EditBox", nil, content)
+    input:SetSize(width, 24)
+    input:SetPoint("TOPLEFT", x, y)
+    StyleInput(input)
+    return input
+end
+
+local function CharacterField(label, key, y)
+    local input = SettingsField(label, 188, y, 194)
+    input.placeholder = input:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    input.placeholder:SetPoint("LEFT", 8, 0)
+    input.placeholder:SetText("Choose a Name")
+    AutoSave(input, function()
+        EZMasterLootDB[key] = input:GetText()
+        if S.mainFrame then EML.Refresh() end
+    end, function() input:SetText(EZMasterLootDB[key] or "") end)
+    return input
+end
+
+-- The minus, value and plus read as one segmented control.
+local function Stepper(y, key, unitText, isValid, invalid, maximum, lessTip, moreTip, changed, options)
+    options = options or {}
+    local minimum, increment = options.minimum or 1, options.increment or 1
+    local read = options.read or function() return EZMasterLootDB[key] end
+    local write = options.write or function(value) EZMasterLootDB[key] = value end
+    EML.CreateCard(content, 272, y, 110, 24, 0.055, 0.06, 0.075)
+    local field = SettingsField(nil, 302, y, 50)
+    field:SetJustifyH("CENTER")
+    field.border:SetAlpha(0)
+    field:HookScript("OnEditFocusGained", function(self) self.border:SetAlpha(1) end)
+    if unitText then
+        local unit = field:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        unit:SetPoint("LEFT", field, "CENTER", options.unitOffset or 10, 0)
+        unit:SetText(unitText)
+    end
+    local function show()
+        field:SetText(tostring(read()))
+    end
+    local function save(value)
+        if not isValid(value) then
+            print("|cffff5555EZMasterLoot:|r " .. invalid)
+            show()
+            return
+        end
+        local differs = value ~= read()
+        if differs then write(value) end
+        show()
+        if differs and changed then changed() end
+    end
+    local function typed()
+        local text = field:GetText()
+        return text:match("^%s*%d+%s*$") and tonumber(text)
+    end
+    AutoSave(field, function() save(typed()) end, show)
+    field:HookScript("OnEditFocusLost", function(self) self.border:SetAlpha(0) end)
+
+    local function stepButton(icon, x, step, tooltip)
+        local button = CreateActionButton(content)
+        ConfigureActionButton(button, {"", nil, 1, 1, 1}, 28, 24, tooltip, function()
+            local value = (typed() or read()) + step * increment
+            save(math.max(minimum, math.min(maximum, value)))
+            field:ClearFocus()
+        end)
+        button.background:SetColorTexture(0, 0, 0, 0)
+        button.icon = button:CreateTexture(nil, "OVERLAY")
+        button.icon:SetPoint("CENTER")
+        button.icon:SetSize(12, 12)
+        button.icon:SetTexture(EML.MEDIA .. icon .. ".tga")
+        button.icon:SetVertexColor(0.72, 0.75, 0.80)
+        button:SetPoint("TOPLEFT", x, y)
+        return button
+    end
+    show()
+    return field, stepButton("minus", 272, -1, lessTip), stepButton("plus", 354, 1, moreTip)
+end
+
+local function ToggleSetting(field, updater, label, y, isOn, tooltip, flip, detail)
+    local toggle = EML.CreateToggle(content)
+    S.settingsFrame[field] = toggle
+    toggle:SetPoint("TOPLEFT", 342, y)
+    local function update()
+        EML.SetToggle(toggle, isOn(), tooltip, function()
+            if flip() ~= false then update() end
+        end)
+    end
+    S.settingsFrame[updater] = update
+    SettingsLabel(label, y, detail)
+    update()
+end
+
+local function SimpleToggle(field, updater, label, y, key, tooltip, changed, detail)
+    ToggleSetting(field, updater, label, y, function() return EZMasterLootDB[key] end, tooltip, function()
+        EZMasterLootDB[key] = not EZMasterLootDB[key]
+        if changed then changed() end
+    end, detail)
+end
+
+-- The window itself, with a scrolling area between the fixed title and footer.
+local function CreateSettingsWindow()
     S.settingsFrame = CreateFrame("Frame", "EZMasterLootSettings", UIParent)
     S.settingsFrame:SetSize(416, 540)
     S.settingsFrame:SetPoint("CENTER")
@@ -166,14 +325,13 @@ local function CreateSettings()
     S.settingsFrame.title:SetPoint("TOPLEFT", 16, -15)
     S.settingsFrame.title:SetText("|cffffc66dEZ|rMasterLoot  Settings")
 
-    -- The options scroll between the fixed title and footer.
     local scroll = CreateFrame("ScrollFrame", "EZMasterLootSettingsScrollFrame", S.settingsFrame,
         "UIPanelScrollFrameTemplate")
     S.settingsFrame.scroll = scroll
     scroll:SetPoint("TOPLEFT", 0, -48)
     scroll:SetSize(400, 458)
     StyleScrollBar(scroll)
-    local content = CreateFrame("Frame", nil, scroll)
+    content = CreateFrame("Frame", nil, scroll)
     S.settingsFrame.content = content
     content:SetSize(400, 600)
     scroll:SetScrollChild(content)
@@ -188,89 +346,15 @@ local function CreateSettings()
     end)
     scroll:HookScript("OnVerticalScroll", closeLooterMenu)
 
-    local function settingsSection(label, y, cardHeight)
-        local title = content:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        title:SetPoint("TOPLEFT", 18, y)
-        title:SetTextColor(1, 0.78, 0.43)
-        title:SetText(label)
-        EML.CreateCard(content, 10, y - 16, 380, cardHeight)
-    end
-    settingsSection("LOOTING", -6, 190)
-    settingsSection("ROLLS", -224, 66)
-    settingsSection("GROUP", -320, 102)
-    settingsSection("DISPLAY", -452, 126)
+    local saveHelp = S.settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    saveHelp:SetPoint("BOTTOM", 0, 13)
+    saveHelp:SetText("Changes Save Automatically")
+end
 
-    local function settingsLabel(label, y, detail)
-        local title = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        title:SetPoint("TOPLEFT", 18, detail and y or y - 6)
-        title:SetText(label)
-        if detail then
-            local sub = content:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-            sub:SetPoint("TOPLEFT", 18, y - 13)
-            sub:SetText(detail)
-        end
-        return title
-    end
-
-    local inputs = {}
-    local function styleInput(input)
-        input:SetFontObject("GameFontHighlight")
-        input:SetTextInsets(8, 8, 0, 0)
-        input:SetAutoFocus(false)
-        input:EnableMouse(true)
-        input.border = input:CreateTexture(nil, "BACKGROUND")
-        input.border:SetAllPoints()
-        EML.RoundTexture(input.border)
-        input.border:SetColorTexture(0.055, 0.06, 0.075, 1)
-        local background = input:CreateTexture(nil, "BACKGROUND", nil, 1)
-        background:SetPoint("TOPLEFT", 1, -1)
-        background:SetPoint("BOTTOMRIGHT", -1, 1)
-        EML.RoundTexture(background)
-        background:SetColorTexture(0.055, 0.06, 0.075, 1)
-        input:SetScript("OnEditFocusGained", function(self)
-            self.border:SetColorTexture(0.72, 0.52, 0.25, 1)
-        end)
-        inputs[#inputs + 1] = input
-    end
-
-    -- Every field saves itself: on focus loss or Enter, while Escape discards the edit.
-    local function autoSave(input, commit, restore)
-        input:SetScript("OnEditFocusLost", function(self)
-            self.border:SetColorTexture(0.055, 0.06, 0.075, 1)
-            commit()
-        end)
-        input:SetScript("OnEnterPressed", function(self)
-            commit()
-            self:ClearFocus()
-        end)
-        input:SetScript("OnEscapePressed", function(self)
-            restore()
-            self:ClearFocus()
-        end)
-    end
-
-    local function settingsField(label, x, y, width)
-        if label then settingsLabel(label, y) end
-        local input = CreateFrame("EditBox", nil, content)
-        input:SetSize(width, 24)
-        input:SetPoint("TOPLEFT", x, y)
-        styleInput(input)
-        return input
-    end
-
-    local function characterField(label, key, y)
-        local input = settingsField(label, 188, y, 194)
-        input.placeholder = input:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        input.placeholder:SetPoint("LEFT", 8, 0)
-        input.placeholder:SetText("Choose a Name")
-        autoSave(input, function()
-            EZMasterLootDB[key] = input:GetText()
-            if S.mainFrame then EML.Refresh() end
-        end, function() input:SetText(EZMasterLootDB[key] or "") end)
-        return input
-    end
-    local bank = characterField("Bank Character", "bankCharacter", -28)
-    local de = characterField("Disenchanter", "disenchanterCharacter", -58)
+local function AddLootingSettings()
+    SettingsSection("LOOTING", -6, 190)
+    local bank = CharacterField("Bank Character", "bankCharacter", -28)
+    local de = CharacterField("Disenchanter", "disenchanterCharacter", -58)
     local function updateCharacterColors()
         local classes = RosterClasses()
         for _, input in ipairs({bank, de}) do
@@ -281,96 +365,53 @@ local function CreateSettings()
     bank:SetScript("OnTextChanged", updateCharacterColors)
     de:SetScript("OnTextChanged", updateCharacterColors)
     S.settingsFrame.updateCharacterColors = updateCharacterColors
+    S.settingsFrame.bankEdit, S.settingsFrame.deEdit = bank, de
 
-    settingsLabel("Roll Timer", -246)
-    -- The minus, value and plus read as one segmented control.
-    local function stepper(y, key, unitText, isValid, invalid, maximum, lessTip, moreTip, changed, options)
-        options = options or {}
-        local minimum, increment = options.minimum or 1, options.increment or 1
-        local read = options.read or function() return EZMasterLootDB[key] end
-        local write = options.write or function(value) EZMasterLootDB[key] = value end
-        EML.CreateCard(content, 272, y, 110, 24, 0.055, 0.06, 0.075)
-        local field = settingsField(nil, 302, y, 50)
-        field:SetJustifyH("CENTER")
-        field.border:SetAlpha(0)
-        field:HookScript("OnEditFocusGained", function(self) self.border:SetAlpha(1) end)
-        if unitText then
-            local unit = field:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            unit:SetPoint("LEFT", field, "CENTER", options.unitOffset or 10, 0)
-            unit:SetText(unitText)
-        end
-        local function show()
-            field:SetText(tostring(read()))
-        end
-        local function save(value)
-            if not isValid(value) then
-                print("|cffff5555EZMasterLoot:|r " .. invalid)
-                show()
-                return
-            end
-            local differs = value ~= read()
-            if differs then write(value) end
-            show()
-            if differs and changed then changed() end
-        end
-        local function typed()
-            local text = field:GetText()
-            return text:match("^%s*%d+%s*$") and tonumber(text)
-        end
-        autoSave(field, function() save(typed()) end, show)
-        field:HookScript("OnEditFocusLost", function(self) self.border:SetAlpha(0) end)
+    SimpleToggle("confirmAwardsButton", "updateConfirmButton", "Confirm Awards", -92,
+        "confirmAwards", "Toggle confirmation before GIVE, BANK, or DE", nil, "Ask Before Give, Bank or Disenchant")
+    SimpleToggle("showOnLootButton", "updateShowOnLootButton", "Open When Looting", -126,
+        "showOnLoot", "Automatically show the addon window when master loot opens")
+    SimpleToggle("showOnMenuRollButton", "updateShowOnMenuRollButton", "Open When Rolling", -154,
+        "showOnMenuRoll", "Show the addon window when starting a roll from the default loot menu")
+    ToggleSetting("keepOpenButton", "updateKeepOpenButton", "Close After Looting", -182,
+        function() return not EZMasterLootDB.keepOpenAfterLoot end, "Close the addon window when looting ends",
+        function() EZMasterLootDB.keepOpenAfterLoot = not EZMasterLootDB.keepOpenAfterLoot end)
+end
 
-        local function stepButton(icon, x, step, tooltip)
-            local button = CreateActionButton(content)
-            ConfigureActionButton(button, {"", nil, 1, 1, 1}, 28, 24, tooltip, function()
-                local value = (typed() or read()) + step * increment
-                save(math.max(minimum, math.min(maximum, value)))
-                field:ClearFocus()
-            end)
-            button.background:SetColorTexture(0, 0, 0, 0)
-            button.icon = button:CreateTexture(nil, "OVERLAY")
-            button.icon:SetPoint("CENTER")
-            button.icon:SetSize(12, 12)
-            button.icon:SetTexture(EML.MEDIA .. icon .. ".tga")
-            button.icon:SetVertexColor(0.72, 0.75, 0.80)
-            button:SetPoint("TOPLEFT", x, y)
-            return button
-        end
-        show()
-        return field, stepButton("minus", 272, -1, lessTip), stepButton("plus", 354, 1, moreTip)
-    end
-    local duration
-    duration, S.settingsFrame.durationMinus, S.settingsFrame.durationPlus = stepper(-246, "rollSeconds", "s",
-        ValidRollSeconds, "Roll timer must be a whole number between 1 and 2147483647 seconds.", 2147483647,
+local function AddRollSettings()
+    SettingsSection("ROLLS", -224, 66)
+    SettingsLabel("Roll Timer", -246)
+    S.settingsFrame.durationEdit, S.settingsFrame.durationMinus, S.settingsFrame.durationPlus = Stepper(-246,
+        "rollSeconds", "s", ValidRollSeconds,
+        "Roll timer must be a whole number between 1 and 2147483647 seconds.", 2147483647,
         "One second less", "One second more")
 
-    settingsLabel("Master Looter", -342)
-    local masterButton = CreateActionButton(content)
-    S.settingsFrame.masterLooterButton = masterButton
-    masterButton:SetPoint("TOPLEFT", 188, -342)
-    masterButton.text:ClearAllPoints()
-    masterButton.text:SetPoint("LEFT", 10, 0)
-    masterButton.text:SetJustifyH("LEFT")
-    masterButton.text:SetWidth(160)
-    masterButton.text:SetWordWrap(false)
-    masterButton.chevron = masterButton:CreateTexture(nil, "OVERLAY")
-    masterButton.chevron:SetPoint("RIGHT", -9, 0)
-    masterButton.chevron:SetSize(9, 9)
-    masterButton.chevron:SetTexture(EML.MEDIA .. "chevron.tga")
-    masterButton.chevron:SetRotation(-math.pi / 2)
-    masterButton.chevron:SetVertexColor(0.55, 0.58, 0.65)
+    ToggleSetting("plusEnabledButton", "updatePlusButton", "MS > OS +1", -278,
+        function() return EZMasterLootDB.plusEnabled end, "Toggle MS>OS+1 tracking and priority", function()
+            if #S.trackedRolls > 0 or next(S.pendingAwards)
+                or (S.mainFrame and S.mainFrame.awardConfirmation and S.mainFrame.awardConfirmation:IsShown()) then
+                print("|cffff5555EZMasterLoot:|r Award or reset active rolls and resolve pending awards before changing MS>OS+1.")
+                return false
+            end
+            EZMasterLootDB.plusEnabled = not EZMasterLootDB.plusEnabled
+            S.confirmClearPlus = false
+            if S.mainFrame then EML.Refresh() end
+        end, "Track Priority for Main Spec Wins")
+end
 
-    local thresholdLabel = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    thresholdLabel:SetPoint("TOPLEFT", 18, -378)
-    thresholdLabel:SetText("Threshold")
+local thresholds = {
+    {name = "Poor", value = 0, r = 0.62, g = 0.62, b = 0.62},
+    {name = "Common", value = 1, r = 1, g = 1, b = 1},
+    {name = "Uncommon", value = 2, r = 0.12, g = 1, b = 0},
+    {name = "Rare", value = 3, r = 0.25, g = 0.58, b = 1},
+    {name = "Epic", value = 4, r = 0.76, g = 0.40, b = 0.96},
+}
 
-    local thresholds = {
-        {name = "Poor", value = 0, r = 0.62, g = 0.62, b = 0.62},
-        {name = "Common", value = 1, r = 1, g = 1, b = 1},
-        {name = "Uncommon", value = 2, r = 0.12, g = 1, b = 0},
-        {name = "Rare", value = 3, r = 0.25, g = 0.58, b = 1},
-        {name = "Epic", value = 4, r = 0.76, g = 0.40, b = 0.96},
-    }
+-- The loot quality buttons. Returns the function that highlights the current one.
+local function AddThresholdButtons()
+    local label = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("TOPLEFT", 18, -378)
+    label:SetText("Threshold")
 
     EML.CreateCard(content, 96, -372, 290, 24, 0.055, 0.06, 0.075)
     S.settingsFrame.thresholdButtons = {}
@@ -404,7 +445,28 @@ local function CreateSettings()
         btn:SetPoint("TOPLEFT", 98 + (i - 1) * 57, -374)
         S.settingsFrame.thresholdButtons[i] = btn
     end
+    return updateThreshold
+end
 
+local function AddGroupSettings()
+    SettingsSection("GROUP", -320, 102)
+    SettingsLabel("Master Looter", -342)
+    local masterButton = CreateActionButton(content)
+    S.settingsFrame.masterLooterButton = masterButton
+    masterButton:SetPoint("TOPLEFT", 188, -342)
+    masterButton.text:ClearAllPoints()
+    masterButton.text:SetPoint("LEFT", 10, 0)
+    masterButton.text:SetJustifyH("LEFT")
+    masterButton.text:SetWidth(160)
+    masterButton.text:SetWordWrap(false)
+    masterButton.chevron = masterButton:CreateTexture(nil, "OVERLAY")
+    masterButton.chevron:SetPoint("RIGHT", -9, 0)
+    masterButton.chevron:SetSize(9, 9)
+    masterButton.chevron:SetTexture(EML.MEDIA .. "chevron.tga")
+    masterButton.chevron:SetRotation(-math.pi / 2)
+    masterButton.chevron:SetVertexColor(0.55, 0.58, 0.65)
+
+    local updateThreshold = AddThresholdButtons()
     S.settingsFrame.updateMasterLooter = function()
         ConfigureActionButton(masterButton, {EML.CurrentMasterLooter(), nil, 1, 0.78, 0.43}, 194, 24,
             "Choose a group member and switch to master loot", function()
@@ -419,43 +481,16 @@ local function CreateSettings()
     end
     S.settingsFrame.updateMasterLooter()
 
-    local function toggleSetting(field, updater, label, y, isOn, tooltip, flip, detail)
-        local toggle = EML.CreateToggle(content)
-        S.settingsFrame[field] = toggle
-        toggle:SetPoint("TOPLEFT", 342, y)
-        local function update()
-            EML.SetToggle(toggle, isOn(), tooltip, function()
-                if flip() ~= false then update() end
-            end)
-        end
-        S.settingsFrame[updater] = update
-        settingsLabel(label, y, detail)
-        update()
-    end
+    SimpleToggle("sharingButton", "updateSharingButton", "Sharing", -408, "sharing",
+        "Share your loot data when you are loot master, and see the loot master's when you aren't",
+        function() if S.mainFrame then EML.Refresh() end end, "With Other EZMasterLoot Users")
+end
 
-    local function simpleToggle(field, updater, label, y, key, tooltip, changed, detail)
-        toggleSetting(field, updater, label, y, function() return EZMasterLootDB[key] end, tooltip, function()
-            EZMasterLootDB[key] = not EZMasterLootDB[key]
-            if changed then changed() end
-        end, detail)
-    end
-
-    simpleToggle("confirmAwardsButton", "updateConfirmButton", "Confirm Awards", -92,
-        "confirmAwards", "Toggle confirmation before GIVE, BANK, or DE", nil, "Ask Before Give, Bank or Disenchant")
-    toggleSetting("plusEnabledButton", "updatePlusButton", "MS > OS +1", -278,
-        function() return EZMasterLootDB.plusEnabled end, "Toggle MS>OS+1 tracking and priority", function()
-            if #S.trackedRolls > 0 or next(S.pendingAwards)
-                or (S.mainFrame and S.mainFrame.awardConfirmation and S.mainFrame.awardConfirmation:IsShown()) then
-                print("|cffff5555EZMasterLoot:|r Award or reset active rolls and resolve pending awards before changing MS>OS+1.")
-                return false
-            end
-            EZMasterLootDB.plusEnabled = not EZMasterLootDB.plusEnabled
-            S.confirmClearPlus = false
-            if S.mainFrame then EML.Refresh() end
-        end, "Track Priority for Main Spec Wins")
-    settingsLabel("Window Size", -474)
-    local windowSize
-    windowSize, S.settingsFrame.sizeMinus, S.settingsFrame.sizePlus = stepper(-474, "windowScale", "%",
+local function AddDisplaySettings()
+    SettingsSection("DISPLAY", -452, 126)
+    SettingsLabel("Window Size", -474)
+    S.settingsFrame.windowSizeEdit, S.settingsFrame.sizeMinus, S.settingsFrame.sizePlus = Stepper(-474,
+        "windowScale", "%",
         function(value)
             return value and value >= MIN_WINDOW_SCALE * 100 and value <= MAX_WINDOW_SCALE * 100
         end,
@@ -466,44 +501,30 @@ local function CreateSettings()
             write = function(value) EML.SetWindowScale(value / 100) end,
         })
 
-    simpleToggle("showOnLootButton", "updateShowOnLootButton", "Open When Looting", -126,
-        "showOnLoot", "Automatically show the addon window when master loot opens")
-    simpleToggle("showOnMenuRollButton", "updateShowOnMenuRollButton", "Open When Rolling", -154,
-        "showOnMenuRoll", "Show the addon window when starting a roll from the default loot menu")
-    toggleSetting("keepOpenButton", "updateKeepOpenButton", "Close After Looting", -182,
-        function() return not EZMasterLootDB.keepOpenAfterLoot end, "Close the addon window when looting ends",
-        function() EZMasterLootDB.keepOpenAfterLoot = not EZMasterLootDB.keepOpenAfterLoot end)
-
-    simpleToggle("sharingButton", "updateSharingButton", "Sharing", -408, "sharing",
-        "Share your loot data when you are loot master, and see the loot master's when you aren't",
-        function() if S.mainFrame then EML.Refresh() end end, "With Other EZMasterLoot Users")
-
-    simpleToggle("activeRollBarButton", "updateActiveRollBarButton", "Minibar", -504,
+    SimpleToggle("activeRollBarButton", "updateActiveRollBarButton", "Minibar", -504,
         "showActiveRollBar", "Show the movable active-roll bar", function() EML.UpdateActiveRollBar() end)
 
-    settingsLabel("Minibar Fade After", -532)
-    local minibarSeconds
-    minibarSeconds, S.settingsFrame.minibarMinus, S.settingsFrame.minibarPlus = stepper(-532, "minibarSeconds", "s",
-        EML.ValidMinibarSeconds, "Minibar fade delay must be a whole number between 1 and 60 seconds.", 60,
+    SettingsLabel("Minibar Fade After", -532)
+    S.settingsFrame.minibarSecondsEdit, S.settingsFrame.minibarMinus, S.settingsFrame.minibarPlus = Stepper(-532,
+        "minibarSeconds", "s", EML.ValidMinibarSeconds,
+        "Minibar fade delay must be a whole number between 1 and 60 seconds.", 60,
         "Finished cards fade one second sooner", "Finished cards stay one second longer")
 
-    settingsLabel("Recent Loot Shown", -562)
-    local recentLimit
-    recentLimit, S.settingsFrame.recentMinus, S.settingsFrame.recentPlus = stepper(-562,  "recentLootLimit", nil,
-        ValidRecentLootLimit, "Recent loot listings must be a whole number between 1 and 200.", 200,
+    SettingsLabel("Recent Loot Shown", -562)
+    S.settingsFrame.recentLimitEdit, S.settingsFrame.recentMinus, S.settingsFrame.recentPlus = Stepper(-562,
+        "recentLootLimit", nil, ValidRecentLootLimit,
+        "Recent loot listings must be a whole number between 1 and 200.", 200,
         "Show one fewer recent award", "Show one more recent award",
         function() if S.mainFrame then EML.Refresh() end end)
+end
 
-    local saveHelp = S.settingsFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    saveHelp:SetPoint("BOTTOM", 0, 13)
-    saveHelp:SetText("Changes Save Automatically")
-
-    S.settingsFrame.bankEdit = bank
-    S.settingsFrame.deEdit = de
-    S.settingsFrame.durationEdit = duration
-    S.settingsFrame.minibarSecondsEdit = minibarSeconds
-    S.settingsFrame.recentLimitEdit = recentLimit
-    S.settingsFrame.windowSizeEdit = windowSize
+local function CreateSettings()
+    if S.settingsFrame then return end
+    CreateSettingsWindow()
+    AddLootingSettings()
+    AddRollSettings()
+    AddGroupSettings()
+    AddDisplaySettings()
     S.settingsFrame:Hide()
     EML.AddWindowFades(S.settingsFrame)
     EML.CloseOnEscape(S.settingsFrame, true)
