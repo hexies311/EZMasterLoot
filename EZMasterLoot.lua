@@ -59,37 +59,23 @@ local function InitDB()
             end
         end
     end
-    if not ValidRollSeconds(EZMasterLootDB.rollSeconds) then
-        print("|cffff5555EZMasterLoot:|r Invalid saved roll duration; using 10 seconds.")
-        EZMasterLootDB.rollSeconds = defaults.rollSeconds
-    end
-    if not EML.ValidMinibarSeconds(EZMasterLootDB.minibarSeconds) then
-        print("|cffff5555EZMasterLoot:|r Invalid saved Minibar fade delay; using 5 seconds.")
-        EZMasterLootDB.minibarSeconds = defaults.minibarSeconds
-    end
-    if type(EZMasterLootDB.plusEnabled) ~= "boolean" then
-        print("|cffff5555EZMasterLoot:|r Invalid saved +1 setting; enabling +1.")
-        EZMasterLootDB.plusEnabled = defaults.plusEnabled
-    end
-    if type(EZMasterLootDB.keepOpenAfterLoot) ~= "boolean" then
-        print("|cffff5555EZMasterLoot:|r Invalid saved keep-open setting; using the default.")
-        EZMasterLootDB.keepOpenAfterLoot = defaults.keepOpenAfterLoot
-    end
-    if type(EZMasterLootDB.showOnLoot) ~= "boolean" then
-        print("|cffff5555EZMasterLoot:|r Invalid saved show-on-loot setting; using the default.")
-        EZMasterLootDB.showOnLoot = defaults.showOnLoot
-    end
-    if type(EZMasterLootDB.showOnMenuRoll) ~= "boolean" then
-        print("|cffff5555EZMasterLoot:|r Invalid saved show-on-menu-roll setting; using the default.")
-        EZMasterLootDB.showOnMenuRoll = defaults.showOnMenuRoll
-    end
-    if type(EZMasterLootDB.showActiveRollBar) ~= "boolean" then
-        print("|cffff5555EZMasterLoot:|r Invalid saved active-roll bar setting; using the default.")
-        EZMasterLootDB.showActiveRollBar = defaults.showActiveRollBar
-    end
-    if not ValidRecentLootLimit(EZMasterLootDB.recentLootLimit) then
-        print("|cffff5555EZMasterLoot:|r Invalid saved recent loot limit; using 3 awards.")
-        EZMasterLootDB.recentLootLimit = defaults.recentLootLimit
+    -- Checked in this order so the warnings for several bad settings print predictably.
+    local function isBoolean(value) return type(value) == "boolean" end
+    for _, setting in ipairs({
+        {"rollSeconds", ValidRollSeconds, "roll duration; using 10 seconds."},
+        {"minibarSeconds", EML.ValidMinibarSeconds, "Minibar fade delay; using 5 seconds."},
+        {"plusEnabled", isBoolean, "+1 setting; enabling +1."},
+        {"keepOpenAfterLoot", isBoolean, "keep-open setting; using the default."},
+        {"showOnLoot", isBoolean, "show-on-loot setting; using the default."},
+        {"showOnMenuRoll", isBoolean, "show-on-menu-roll setting; using the default."},
+        {"showActiveRollBar", isBoolean, "active-roll bar setting; using the default."},
+        {"recentLootLimit", ValidRecentLootLimit, "recent loot limit; using 3 awards."},
+    }) do
+        local key, valid, problem = unpack(setting)
+        if not valid(EZMasterLootDB[key]) then
+            print("|cffff5555EZMasterLoot:|r Invalid saved " .. problem)
+            EZMasterLootDB[key] = defaults[key]
+        end
     end
     for _, field in ipairs({{"lootRules", "loot rules"}, {"discordLink", "Discord link"}}) do
         if type(EZMasterLootDB[field[1]]) ~= "string" then
@@ -3692,6 +3678,66 @@ local function CreateListRow(kind, parent)
     return row
 end
 
+-- The loot master's roll list and the viewer's copy share one row layout; only the column positions differ.
+function EML.StyleRollRow(row, specX, plusX, scoreX)
+    row.stripe = row:CreateTexture(nil, "ARTWORK")
+    row.stripe:SetPoint("TOPLEFT")
+    row.stripe:SetPoint("BOTTOMLEFT")
+    row.stripe:SetWidth(3)
+    row.topEdge:Hide()
+    row.rank = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.rank:SetPoint("LEFT", 10, 0)
+    row.rank:SetWidth(16)
+    row.rank:SetTextColor(0.55, 0.58, 0.64)
+    row.crown:SetPoint("LEFT", 10, 0)
+    row.tieBadge:SetPoint("LEFT", 7, 0)
+    row.text:SetPoint("LEFT", 32, 0)
+    row.specBox = row:CreateTexture(nil, "ARTWORK")
+    row.specBox:SetPoint("LEFT", specX, 0)
+    row.specBox:SetSize(30, 18)
+    EML.RoundTexture(row.specBox)
+    row.specBox:SetColorTexture(0.055, 0.06, 0.075, 1)
+    row.spec = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.spec:SetPoint("CENTER", row.specBox, "CENTER", 0, 0)
+    row.plus:SetPoint("LEFT", plusX, 0)
+    row.plus:SetWidth(32)
+    row.score:SetFontObject("GameFontNormalLarge")
+    row.score:SetPoint("LEFT", scoreX, 0)
+    row.score:SetTextColor(0.91, 0.92, 0.93)
+end
+
+function EML.PaintRollRow(row, roll, rank, entry, class, leading, ties)
+    local color = RAID_CLASS_COLORS and class and RAID_CLASS_COLORS[class]
+    if color then
+        row.stripe:SetColorTexture(color.r, color.g, color.b, 1)
+    else
+        row.stripe:SetColorTexture(0.36, 0.39, 0.44, 1)
+    end
+    if leading then
+        row.background:SetColorTexture(0.22, 0.18, 0.11, 0.95)
+    else
+        row.background:SetColorTexture(0.11, 0.12, 0.145, 0.95)
+    end
+    if leading and ties == 1 and not roll.awarded and not roll.trackingInterrupted then
+        row.crown:SetVertexColor(1, roll.finished and 0.82 or 0.67, roll.finished and 0.38 or 0.25)
+        row.crown:Show()
+    else
+        row.crown:Hide()
+    end
+    if leading and ties > 1 and not roll.trackingInterrupted then row.tieBadge:Show() else row.tieBadge:Hide() end
+    row.rank:SetText(tostring(rank))
+    if row.crown:IsShown() or row.tieBadge:IsShown() then row.rank:Hide() else row.rank:Show() end
+    row.text:SetText(ColorPlayerName(entry.name, class))
+    row.text:SetTextColor(1, 0.82, 0)
+    row.spec:SetText(entry.kind)
+    if entry.kind == "MS" then
+        row.spec:SetTextColor(0.50, 0.85, 0.60)
+    else
+        row.spec:SetTextColor(0.53, 0.73, 0.93)
+    end
+    row.score:SetText(tostring(entry.value))
+end
+
 local function ShowHistoryItemTooltip(frame, item, summary)
     GameTooltip:SetOwner(frame, "ANCHOR_RIGHT")
     if item:match("|Hitem:%d+") and GameTooltip.SetHyperlink then
@@ -5676,30 +5722,7 @@ function EML.Refresh()
                         give.key:SetAllPoints()
                         EML.RoundTexture(give.key)
                         give.key:SetColorTexture(0.165, 0.18, 0.215, 1)
-                        row.stripe = row:CreateTexture(nil, "ARTWORK")
-                        row.stripe:SetPoint("TOPLEFT")
-                        row.stripe:SetPoint("BOTTOMLEFT")
-                        row.stripe:SetWidth(3)
-                        row.topEdge:Hide()
-                        row.rank = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                        row.rank:SetPoint("LEFT", 10, 0)
-                        row.rank:SetWidth(16)
-                        row.rank:SetTextColor(0.55, 0.58, 0.64)
-                        row.crown:SetPoint("LEFT", 10, 0)
-                        row.tieBadge:SetPoint("LEFT", 7, 0)
-                        row.text:SetPoint("LEFT", 32, 0)
-                        row.specBox = row:CreateTexture(nil, "ARTWORK")
-                        row.specBox:SetPoint("LEFT", 154, 0)
-                        row.specBox:SetSize(30, 18)
-                        EML.RoundTexture(row.specBox)
-                        row.specBox:SetColorTexture(0.055, 0.06, 0.075, 1)
-                        row.spec = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                        row.spec:SetPoint("CENTER", row.specBox, "CENTER", 0, 0)
-                        row.plus:SetPoint("LEFT", 186, 0)
-                        row.plus:SetWidth(32)
-                        row.score:SetFontObject("GameFontNormalLarge")
-                        row.score:SetPoint("LEFT", 224, 0)
-                        row.score:SetTextColor(0.91, 0.92, 0.93)
+                        EML.StyleRollRow(row, 154, 186, 224)
                         row.appear = EML.CreateFade(row, 0, 1, 0.15)
                         return row
                     end)
@@ -5715,40 +5738,8 @@ function EML.Refresh()
                     local isLeader = leader and not rollCopies.WasAwarded(activeRoll, entry.name)
                         and SameRollPriority(activeRoll, entry, leader)
                     local class = PlusClass(classes, entry.name)
-                    local color = RAID_CLASS_COLORS and class and RAID_CLASS_COLORS[class]
-                    if color then
-                        r.stripe:SetColorTexture(color.r, color.g, color.b, 1)
-                    else
-                        r.stripe:SetColorTexture(0.36, 0.39, 0.44, 1)
-                    end
-                    if isLeader and not activeRoll.awarded and not activeRoll.trackingInterrupted and ties == 1 then
-                        r.crown:SetVertexColor(1, activeRoll.finished and 0.82 or 0.67,
-                            activeRoll.finished and 0.38 or 0.25)
-                        r.crown:Show()
-                    else
-                        r.crown:Hide()
-                    end
-                    if isLeader and not activeRoll.trackingInterrupted and ties > 1 then
-                        r.tieBadge:Show()
-                    else
-                        r.tieBadge:Hide()
-                    end
-                    if isLeader then
-                        r.background:SetColorTexture(0.22, 0.18, 0.11, 0.95)
-                    else
-                        r.background:SetColorTexture(0.11, 0.12, 0.145, 0.95)
-                    end
-                    r.rank:SetText(tostring(rank))
-                    if r.crown:IsShown() or r.tieBadge:IsShown() then r.rank:Hide() else r.rank:Show() end
                     r.text:SetWidth(116)
-                    r.text:SetText(ColorPlayerName(entry.name, class))
-                    r.text:SetTextColor(1, 0.82, 0)
-                    r.spec:SetText(entry.kind)
-                    if entry.kind == "MS" then
-                        r.spec:SetTextColor(0.50, 0.85, 0.60)
-                    else
-                        r.spec:SetTextColor(0.53, 0.73, 0.93)
-                    end
+                    EML.PaintRollRow(r, activeRoll, rank, entry, class, isLeader, ties)
                     if isLeader and animateWinner then
                         r.winnerGlow:Show()
                         r.winnerGlow.animation:Play()
@@ -5759,7 +5750,6 @@ function EML.Refresh()
                     else
                         r.plus:Hide()
                     end
-                    r.score:SetText(tostring(entry.value))
                     r.giveButton:Hide()
                     for _, action in ipairs(rollActions) do
                         if action[1] ~= "GIVE" or not detached then
@@ -6197,31 +6187,8 @@ function EML.RenderMirror(y, classes)
 
     local function createRollRow()
         local row = CreateListRow("roll")
-        row.stripe = row:CreateTexture(nil, "ARTWORK")
-        row.stripe:SetPoint("TOPLEFT")
-        row.stripe:SetPoint("BOTTOMLEFT")
-        row.stripe:SetWidth(3)
-        row.topEdge:Hide()
-        row.rank = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        row.rank:SetPoint("LEFT", 10, 0)
-        row.rank:SetWidth(16)
-        row.rank:SetTextColor(0.55, 0.58, 0.64)
-        row.crown:SetPoint("LEFT", 10, 0)
-        row.tieBadge:SetPoint("LEFT", 7, 0)
-        row.text:SetPoint("LEFT", 32, 0)
         -- With no award buttons, the columns sit further right so full names fit.
-        row.specBox = row:CreateTexture(nil, "ARTWORK")
-        row.specBox:SetPoint("LEFT", 194, 0)
-        row.specBox:SetSize(30, 18)
-        EML.RoundTexture(row.specBox)
-        row.specBox:SetColorTexture(0.055, 0.06, 0.075, 1)
-        row.spec = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        row.spec:SetPoint("CENTER", row.specBox, "CENTER", 0, 0)
-        row.plus:SetPoint("LEFT", 224, 0)
-        row.plus:SetWidth(32)
-        row.score:SetFontObject("GameFontNormalLarge")
-        row.score:SetPoint("LEFT", 254, 0)
-        row.score:SetTextColor(0.91, 0.92, 0.93)
+        EML.StyleRollRow(row, 194, 224, 254)
         row.won = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         row.won:SetPoint("RIGHT", -7, 0)
         row.won:SetText("WON")
@@ -6276,37 +6243,9 @@ function EML.RenderMirror(y, classes)
             local won = rollCopies.WasAwarded(roll, entry.name)
             local leading = best and not won and SameRollPriority(roll, entry, best)
             local class = PlusClass(classes, entry.name)
-            local color = RAID_CLASS_COLORS and class and RAID_CLASS_COLORS[class]
-            if color then
-                r.stripe:SetColorTexture(color.r, color.g, color.b, 1)
-            else
-                r.stripe:SetColorTexture(0.36, 0.39, 0.44, 1)
-            end
-            if leading then
-                r.background:SetColorTexture(0.22, 0.18, 0.11, 0.95)
-            else
-                r.background:SetColorTexture(0.11, 0.12, 0.145, 0.95)
-            end
-            if leading and ties == 1 and not roll.awarded and not roll.trackingInterrupted then
-                r.crown:SetVertexColor(1, roll.finished and 0.82 or 0.67, roll.finished and 0.38 or 0.25)
-                r.crown:Show()
-            else
-                r.crown:Hide()
-            end
-            if leading and ties > 1 and not roll.trackingInterrupted then r.tieBadge:Show() else r.tieBadge:Hide() end
-            r.rank:SetText(tostring(rank))
-            if r.crown:IsShown() or r.tieBadge:IsShown() then r.rank:Hide() else r.rank:Show() end
             r.text:SetWidth(158)
-            r.text:SetText(ColorPlayerName(entry.name, class))
-            r.text:SetTextColor(1, 0.82, 0)
-            r.spec:SetText(entry.kind)
-            if entry.kind == "MS" then
-                r.spec:SetTextColor(0.50, 0.85, 0.60)
-            else
-                r.spec:SetTextColor(0.53, 0.73, 0.93)
-            end
+            EML.PaintRollRow(r, roll, rank, entry, class, leading, ties)
             r.plus:SetText(roll.plusEnabled and (entry.kind == "MS" and ("+" .. entry.finalPlus) or "-") or "")
-            r.score:SetText(tostring(entry.value))
             if won then r.won:Show() else r.won:Hide() end
             y = y - 37
         end
