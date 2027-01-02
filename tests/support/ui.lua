@@ -278,12 +278,12 @@ SetCVar = function(name, value)
 end
 C_CVar = {GetCVar = GetCVar, SetCVar = SetCVar}
 EML = {}
-assert(loadfile("NativeAssignSkin.lua"))("EZMasterLoot", EML)
-assert(loadfile("Sync.lua"))("EZMasterLoot", EML)
+assert(loadfile("src\\loot\\NativeAssignSkin.lua"))("EZMasterLoot", EML)
+assert(loadfile("src\\sharing\\Sync.lua"))("EZMasterLoot", EML)
 local addonFiles = {}
 for line in io.lines("EZMasterLoot.toc") do
-    local file = line:match("^([%w_]+%.lua)%s*$")
-    if file and file ~= "NativeAssignSkin.lua" and file ~= "Sync.lua" then
+    local file = line:match("^([%w_\\]+%.lua)%s*$")
+    if file and not file:match("NativeAssignSkin%.lua$") and not file:match("\\Sync%.lua$") then
         addonFiles[#addonFiles + 1] = assert(loadfile(file))
     end
 end

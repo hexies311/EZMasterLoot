@@ -52,7 +52,7 @@ hooksecurefunc = function(name, callback)
 end
 
 local ns = {}
-assert(loadfile("NativeAssignSkin.lua"))("EZMasterLoot", ns)
+assert(loadfile("src\\loot\\NativeAssignSkin.lua"))("EZMasterLoot", ns)
 events.onEvent(events, "PLAYER_LOGIN")
 assert(not hookCount.MasterLooterFrame_Show, "hooks installed before Blizzard functions existed")
 
