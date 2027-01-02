@@ -1,4 +1,4 @@
--- EZMasterLoot 0.5.0-beta.1
+-- EZMasterLoot 0.5.0-beta.2
 -- Target: World of Warcraft: Forever (Interface 16001), Lua 5.1.
 -- This addon manages a single active MS/OS roll at a time. The chat /roll
 -- protocol does not identify an item, so overlapping roll sessions cannot
